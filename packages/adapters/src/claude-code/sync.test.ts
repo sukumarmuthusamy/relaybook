@@ -171,94 +171,101 @@ type Op =
   | { op: 'rotate'; file: 0 | 1 | 2 };
 
 describe('incremental sync equals a rebuild', () => {
-  it('after random appends, truncations, deletions and rotations', () => {
-    const files = [
-      path.join(PROJECT_DIR, `${MAIN}.jsonl`),
-      path.join(PROJECT_DIR, MAIN, 'subagents', 'agent-ad0f6642fa790c23d.jsonl'),
-      path.join(PROJECT_DIR, `${OFF}.jsonl`),
-    ];
-    const lines = files.map((f) =>
-      readFileSync(path.join(FIXTURE, f), 'utf8')
-        .split('\n')
-        .filter((l) => l !== ''),
-    );
-    const file = fc.constantFrom<0 | 1 | 2>(0, 1, 2);
-    const op: fc.Arbitrary<Op> = fc.oneof(
-      {
-        weight: 4,
-        arbitrary: fc.record({
-          op: fc.constant('grow' as const),
-          file,
-          lines: fc.integer({ min: 1, max: 6 }),
-        }),
-      },
-      {
-        weight: 1,
-        arbitrary: fc.record({ op: fc.constant('truncate' as const), file, keep: fc.nat(8) }),
-      },
-      { weight: 1, arbitrary: fc.record({ op: fc.constant('delete' as const), file }) },
-      { weight: 1, arbitrary: fc.record({ op: fc.constant('rotate' as const), file }) },
-    );
-    fc.assert(
-      fc.property(fc.array(op, { minLength: 1, maxLength: 8 }), (ops) => {
-        const s = setup();
-        try {
-          // Start from empty transcripts that the ops fill line by line.
-          const written = [0, 0, 0];
-          const target = (i: number): string => path.join(s.source, files[i] ?? '');
-          for (let i = 0; i < files.length; i++) writeFileSync(target(i), '');
-          for (const o of ops) {
-            const t = target(o.file);
-            const src = lines[o.file] ?? [];
-            if (o.op === 'grow') {
-              const from = written[o.file] ?? 0;
-              const next = src.slice(from, from + o.lines);
-              mkdirSync(path.dirname(t), { recursive: true });
-              appendFileSync(t, next.map((l) => `${l}\n`).join(''));
-              written[o.file] = from + next.length;
-            } else if (o.op === 'truncate') {
-              const keep = Math.min(o.keep, written[o.file] ?? 0);
-              writeFileSync(
-                t,
-                src
-                  .slice(0, keep)
-                  .map((l) => `${l}\n`)
-                  .join(''),
-              );
-              written[o.file] = keep;
-            } else if (o.op === 'delete') {
-              rmSync(t, { force: true });
-              written[o.file] = 0;
-            } else {
-              // A new file takes the old one's place.
-              rmSync(`${t}.old`, { force: true });
-              try {
-                renameSync(t, `${t}.old`);
-              } catch {
-                // Nothing to rotate.
+  // CI raises the run count on manual runs. The seed stays fixed, so a failure repeats.
+  const RUNS = Number(process.env['PROPERTY_RUNS'] ?? 25);
+
+  it(
+    'after random appends, truncations, deletions and rotations',
+    () => {
+      const files = [
+        path.join(PROJECT_DIR, `${MAIN}.jsonl`),
+        path.join(PROJECT_DIR, MAIN, 'subagents', 'agent-ad0f6642fa790c23d.jsonl'),
+        path.join(PROJECT_DIR, `${OFF}.jsonl`),
+      ];
+      const lines = files.map((f) =>
+        readFileSync(path.join(FIXTURE, f), 'utf8')
+          .split('\n')
+          .filter((l) => l !== ''),
+      );
+      const file = fc.constantFrom<0 | 1 | 2>(0, 1, 2);
+      const op: fc.Arbitrary<Op> = fc.oneof(
+        {
+          weight: 4,
+          arbitrary: fc.record({
+            op: fc.constant('grow' as const),
+            file,
+            lines: fc.integer({ min: 1, max: 6 }),
+          }),
+        },
+        {
+          weight: 1,
+          arbitrary: fc.record({ op: fc.constant('truncate' as const), file, keep: fc.nat(8) }),
+        },
+        { weight: 1, arbitrary: fc.record({ op: fc.constant('delete' as const), file }) },
+        { weight: 1, arbitrary: fc.record({ op: fc.constant('rotate' as const), file }) },
+      );
+      fc.assert(
+        fc.property(fc.array(op, { minLength: 1, maxLength: 8 }), (ops) => {
+          const s = setup();
+          try {
+            // Start from empty transcripts that the ops fill line by line.
+            const written = [0, 0, 0];
+            const target = (i: number): string => path.join(s.source, files[i] ?? '');
+            for (let i = 0; i < files.length; i++) writeFileSync(target(i), '');
+            for (const o of ops) {
+              const t = target(o.file);
+              const src = lines[o.file] ?? [];
+              if (o.op === 'grow') {
+                const from = written[o.file] ?? 0;
+                const next = src.slice(from, from + o.lines);
+                mkdirSync(path.dirname(t), { recursive: true });
+                appendFileSync(t, next.map((l) => `${l}\n`).join(''));
+                written[o.file] = from + next.length;
+              } else if (o.op === 'truncate') {
+                const keep = Math.min(o.keep, written[o.file] ?? 0);
+                writeFileSync(
+                  t,
+                  src
+                    .slice(0, keep)
+                    .map((l) => `${l}\n`)
+                    .join(''),
+                );
+                written[o.file] = keep;
+              } else if (o.op === 'delete') {
+                rmSync(t, { force: true });
+                written[o.file] = 0;
+              } else {
+                // A new file takes the old one's place.
+                rmSync(`${t}.old`, { force: true });
+                try {
+                  renameSync(t, `${t}.old`);
+                } catch {
+                  // Nothing to rotate.
+                }
+                writeFileSync(
+                  t,
+                  src
+                    .slice(0, 1)
+                    .map((l) => `${l}\n`)
+                    .join(''),
+                );
+                written[o.file] = Math.min(1, src.length);
               }
-              writeFileSync(
-                t,
-                src
-                  .slice(0, 1)
-                  .map((l) => `${l}\n`)
-                  .join(''),
-              );
-              written[o.file] = Math.min(1, src.length);
+              s.run();
             }
-            s.run();
+            const incremental = snapshot(s.home);
+            rebuild(
+              s.home,
+              new Logger({ dir: s.home.logs, maxBytes: 100_000, keep: 1, mask: (x) => x }),
+            );
+            expect(snapshot(s.home)).toEqual(incremental);
+          } finally {
+            rmSync(s.root, { recursive: true, force: true });
           }
-          const incremental = snapshot(s.home);
-          rebuild(
-            s.home,
-            new Logger({ dir: s.home.logs, maxBytes: 100_000, keep: 1, mask: (x) => x }),
-          );
-          expect(snapshot(s.home)).toEqual(incremental);
-        } finally {
-          rmSync(s.root, { recursive: true, force: true });
-        }
-      }),
-      { numRuns: 25, seed: 20261117 },
-    );
-  });
+        }),
+        { numRuns: RUNS, seed: 20261117 },
+      );
+    },
+    20_000 + RUNS * 2_000,
+  );
 });

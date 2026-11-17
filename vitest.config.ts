@@ -13,6 +13,7 @@ export default defineConfig({
       'spikes/sqlite/**/*.test.ts',
       'spikes/startup/**/*.test.ts',
       'scripts/**/*.test.ts',
+      'bench/**/*.test.ts',
     ],
     // Dot-directories hold local tool state and scratch clones, never tests.
     exclude: ['**/node_modules/**', '**/dist/**', '**/.*/**'],
@@ -21,14 +22,17 @@ export default defineConfig({
       provider: 'v8',
       include: ['packages/*/src/**/*.ts'],
       exclude: ['**/*.test.ts'],
-      // Floors rise per package as each milestone lands, toward 85% lines for core,
-      // adapters and mcp, and 70% for the rest.
+      // Line floors per package: 85% for core, adapters and mcp, 70% for cli, whose
+      // entry point and doctor run mostly in child processes that coverage can't see.
       thresholds: {
         lines: 50,
         functions: 50,
         branches: 50,
         statements: 50,
         'packages/core/src/**': { lines: 85, functions: 85, branches: 75, statements: 85 },
+        'packages/adapters/src/**': { lines: 85, functions: 85, branches: 75, statements: 85 },
+        'packages/mcp/src/**': { lines: 85, functions: 80, branches: 55, statements: 80 },
+        'packages/cli/src/**': { lines: 70, functions: 70, branches: 60, statements: 70 },
       },
     },
   },
