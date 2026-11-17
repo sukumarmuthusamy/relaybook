@@ -53,9 +53,15 @@ Verified with probe hooks passed for one run with `-c hooks.<Event>=[...]`, in `
 
 These follow from the format above. They aren't Codex facts.
 
-- Prompts come from `user` messages whose kinds are only `user.text`, or from `UserMessage` items. Messages of any other kind, injected instructions and hook context included, are never stored.
+- Prompts come from `user` messages whose kinds are all `user.text`. A message with any other kind, or with no kinds at all, is skipped: injected instructions, the environment context and hook context are never stored. `UserMessage` items repeat the same prompts and are skipped.
 - Replies come from `AgentMessage` items with `phase: "final_answer"`; commentary is a candidate for the tool summary, not a reply.
 - Commands come from `CommandExecution` items: `parsed_cmd[0].cmd`, `exit_code` and `status`. `aggregated_output` is never stored.
 - Edits come from `FileChange` items, one `file.edit` per key of `changes`.
 - `base_instructions`, `world_state`, the tool catalog, account ids, credits and the `exec` JavaScript are never stored.
-- A `.jsonl.zst` file is read whole, with a cap on its decompressed size. A compressed copy of a session already read from its plain file is skipped unless its first bytes match what was read, in which case only the rest is read.
+- Commands give a `tool.call` (`exec_command`, with ` (failed)` when `status` is `failed` or the exit code isn't 0) and a `command` with the exit code.
+- Usage comes from `token_count.info.last_token_usage` (`input_tokens`, `output_tokens`). `rate_limits` is never read as a stop: what `rate_limit_reached_type` means isn't documented, and it was null in every session checked.
+- The session start's model comes from the first `turn_context`. While a file is still being written (changed in the last 10 minutes), a read that has the session record but no turn yet waits for it, so the start isn't stored without its model.
+- A read that starts past the first line takes the project from what the index already has for the session, since most records don't carry the working folder.
+- When both `rollout-….jsonl` and `….jsonl.zst` exist for a session, the plain file is read.
+- A `.jsonl.zst` file is read whole, with a 64 MiB cap on its decompressed size. A compressed copy of a session already read from its plain file goes on from where the plain read stopped when its first bytes match; when they don't, a session the index already has is left alone, so nothing is indexed twice. Whether Codex's compressed bytes equal the plain file wasn't observed. The tests use files compressed with Node's zstd, not by Codex.
+- Node 24.14 returns what a cut zstd frame decompresses to instead of failing. Only complete lines are read, so a cut file is read like one still being written.

@@ -5,7 +5,7 @@ import { isTool, parseEvent, readNewLines } from '@relaybook/core';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { claudeCodeAdapter } from './index.ts';
+import { claudeCodeAdapter, codexAdapter } from './index.ts';
 
 interface Case {
   name: string;
@@ -17,6 +17,10 @@ const CASES: Case[] = [
     name: 'claude-code 2.1.318',
     adapter: claudeCodeAdapter(path.join(import.meta.dirname, '../fixtures/claude-code/2.1.318')),
   },
+  {
+    name: 'codex 0.169.0-alpha.11.1',
+    adapter: codexAdapter(path.join(import.meta.dirname, '../fixtures/codex/0.169.0-alpha.11.1')),
+  },
 ];
 
 function parseAll(
@@ -26,6 +30,7 @@ function parseAll(
   parent: string | null,
   startOffset = 0,
   live = false,
+  known?: { project: string | null },
 ) {
   const now = Date.UTC(2100, 0, 1);
   return adapter.parse(lines, {
@@ -38,6 +43,8 @@ function parseAll(
     // Otherwise the file is long quiet, and nothing is.
     mtimeMs: live ? now : 0,
     now: Date.UTC(2100, 0, 1),
+    // What sync passes for a read that starts past the first line.
+    ...(known === undefined || startOffset === 0 ? {} : { known }),
   });
 }
 
@@ -92,7 +99,8 @@ describe.each(CASES)('adapter contract: $name', ({ adapter }) => {
         const a = parseAll(adapter, lines.slice(0, cut), f.session, f.parent, 0, true);
         const from = a.holdFrom ?? lines[cut]?.offset ?? 0;
         const rest = lines.filter((l) => l.offset >= from);
-        const b = parseAll(adapter, rest, f.session, f.parent, from).events;
+        const project = whole.find((e) => e.kind === 'session.start')?.project ?? null;
+        const b = parseAll(adapter, rest, f.session, f.parent, from, false, { project }).events;
         const parts = byId([...a.events, ...b]);
         expect([...parts.keys()].sort(), `cut at line ${String(cut)}`).toEqual(
           whole.map((e) => e.id).sort(),

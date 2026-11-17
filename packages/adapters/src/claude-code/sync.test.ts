@@ -21,33 +21,24 @@ import {
   cpSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { FAKE_KEY, snapshot, walk } from '../test-support.ts';
 import { claudeCodeAdapter } from './index.ts';
+
+const QUERIES = ['calc', 'add function', 'files directory', 'exit code', 'ok', 'calc.js'];
 
 const FIXTURE = path.join(import.meta.dirname, '../../fixtures/claude-code/2.1.318');
 const MAIN = '5959ae9d-0375-4871-b06c-8bbf10932000';
 const OFF = '634901df-8406-4611-aacd-4d31a42d0c71';
 const AGENT = `${MAIN}.agent-ad0f6642fa790c23d`;
 const PROJECT_DIR = path.join('projects', 'C--work-demo');
-
-// Built from parts, so the repository holds no key shape.
-const FAKE_KEY = ['sk', 'proj', `T3Bl${'bkFJaB1cD2eF3gH4iJ5kL6mN7oP8qR9s'.repeat(2)}`].join('-');
-
-function walk(dir: string): string[] {
-  return readdirSync(dir).flatMap((name) => {
-    const p = path.join(dir, name);
-    return statSync(p).isDirectory() ? walk(p) : [p];
-  });
-}
 
 function setup(): { root: string; source: string; home: Home; run: () => ReturnType<typeof sync> } {
   const root = mkdtempSync(path.join(tmpdir(), 'rb-cc-sync-'));
@@ -136,42 +127,6 @@ describe('syncing the fixtures', () => {
     expect(count()).toBe(before);
   });
 });
-
-/** Index content without row numbers, and the results of a fixed query set. */
-function snapshot(home: Home): unknown {
-  const store = Store.open(home.index, { readOnly: true });
-  try {
-    const db = store.db;
-    const queries = ['calc', 'add function', 'files directory', 'exit code', 'ok', 'calc.js'];
-    return {
-      // Seqs depend on the order things were read in, so they're compared as event ids.
-      sessions: db
-        .prepare(
-          'SELECT tool, session, project, cwd, model, branch, parent, first_at, last_at, events, ' +
-            'stop_reason, stop_at, stop_source, ' +
-            '(SELECT id FROM events WHERE seq = s.stop_seq) AS stop_id, ' +
-            '(SELECT id FROM events WHERE seq = s.last_prompt_seq) AS last_prompt_id ' +
-            'FROM sessions s ORDER BY tool, session',
-        )
-        .all(),
-      events: db
-        .prepare(
-          'SELECT id, kind, tool, session, project, at, path, payload FROM events ORDER BY id',
-        )
-        .all(),
-      passages: db
-        .prepare(
-          'SELECT ref, tool, session, project, first_at, last_at, prompt, body, files, tools, commands, tests, failed FROM passages ORDER BY ref',
-        )
-        .all(),
-      search: queries.map((q) =>
-        search(store, q, { allProjects: true }).hits.map((h) => [h.ref, h.did, h.lanes]),
-      ),
-    };
-  } finally {
-    store.close();
-  }
-}
 
 type Op =
   | { op: 'grow'; file: 0 | 1 | 2; lines: number }
@@ -262,12 +217,12 @@ describe('incremental sync equals a rebuild', () => {
               }
               s.run();
             }
-            const incremental = snapshot(s.home);
+            const incremental = snapshot(s.home, QUERIES);
             rebuild(
               s.home,
               new Logger({ dir: s.home.logs, maxBytes: 100_000, keep: 1, mask: (x) => x }),
             );
-            expect(snapshot(s.home)).toEqual(incremental);
+            expect(snapshot(s.home, QUERIES)).toEqual(incremental);
           } finally {
             rmSync(s.root, { recursive: true, force: true });
           }
