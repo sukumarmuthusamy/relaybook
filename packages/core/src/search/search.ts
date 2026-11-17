@@ -13,8 +13,8 @@ import type { RelayEvent } from '../events.ts';
 import type { Row, SqlValue } from '../store/driver.ts';
 import { didLine } from '../store/passage.ts';
 import type { Store } from '../store/store.ts';
-import { eventFromRow } from '../store/store.ts';
-import { allOf, anyOf, inFiles, phrase, terms } from './query.ts';
+import { eventFromRow, scopeToken } from '../store/store.ts';
+import { allOf, anyOf, phrase, terms } from './query.ts';
 
 export const RRF_K = 60;
 /** Candidates each lane contributes. */
@@ -34,6 +34,8 @@ export interface SearchOptions {
   /** Only passages that started at or before this time (ms): what was on record then. */
   asof?: number;
   limit?: number;
+  /** The match size above which a lane ranks newest first; RANK_LIMIT by default. */
+  rankLimit?: number;
   /** Marks around matched words in snippets. */
   marks?: readonly [string, string];
 }
@@ -69,6 +71,9 @@ function str(v: SqlValue | undefined): string {
 }
 
 interface Filter {
+  /** The scope token of the one project searched, or null for every project. */
+  scope: string | null;
+  /** Conditions on the passages table, which need a join. */
   sql: string;
   params: SqlValue[];
 }
@@ -76,13 +81,7 @@ interface Filter {
 function filterOf(o: SearchOptions): Filter {
   const parts: string[] = [];
   const params: SqlValue[] = [];
-  if (o.allProjects !== true && o.project !== undefined) {
-    if (o.project === null) parts.push('p.project IS NULL');
-    else {
-      parts.push('p.project = ?');
-      params.push(o.project);
-    }
-  }
+  const scope = o.allProjects !== true && o.project !== undefined ? scopeToken(o.project) : null;
   if (o.tool !== undefined) {
     parts.push('p.tool = ?');
     params.push(o.tool);
@@ -95,7 +94,21 @@ function filterOf(o: SearchOptions): Filter {
     parts.push('p.first_at <= ?');
     params.push(o.asof);
   }
-  return { sql: parts.map((p) => ` AND ${p}`).join(''), params };
+  return { scope, sql: parts.map((p) => ` AND ${p}`).join(''), params };
+}
+
+/**
+ * A lane whose match could cover more passages than this is ranked newest first
+ * instead of by bm25. bm25 scores every passage that matches, so its cost grows with
+ * the match; FTS5 returns matches in rowid order and stops at the limit, and rowids
+ * follow time. A word in that many passages says little about which one is meant.
+ */
+export const RANK_LIMIT = 10_000;
+
+/** The FTS5 query for text in the given columns, kept to the filter's project. */
+function ftsQuery(columns: string, query: string, f: Filter): string {
+  const text = `${columns} : (${query})`;
+  return f.scope === null ? text : `${text} AND scope : "${f.scope}"`;
 }
 
 interface Candidate {
@@ -104,30 +117,43 @@ interface Candidate {
   project: string | null;
 }
 
-function lane(store: Store, match: string, f: Filter, depth = LANE_DEPTH): Candidate[] {
-  const rows = store.db
-    .prepare(
-      'SELECT p.rowid AS rowid, p.last_at AS last_at, p.project AS project FROM passages_fts ' +
-        'JOIN passages p ON p.rowid = passages_fts.rowid ' +
-        `WHERE passages_fts MATCH ?${f.sql} ORDER BY bm25(passages_fts, 1.0, 2.0), p.rowid LIMIT ?`,
-    )
-    .all(match, ...f.params, depth);
-  return rows.map((r) => ({
-    rowid: num(r['rowid']),
-    lastAt: num(r['last_at']),
-    project: typeof r['project'] === 'string' ? r['project'] : null,
-  }));
+const BM25 = 'bm25(passages_fts, 1.0, 2.0, 0.0)';
+const PICK = 'SELECT p.rowid AS rowid, p.last_at AS last_at, p.project AS project';
+
+function lane(store: Store, match: string, f: Filter, newest: boolean): Candidate[] {
+  // Without conditions on the passages table, FTS5 ranks on its own and only the top
+  // rows are joined. A join under the ranking would read a passage row per match.
+  let sql: string;
+  if (f.sql === '' && newest)
+    sql =
+      `${PICK} FROM (SELECT rowid AS r FROM passages_fts WHERE passages_fts MATCH ? ` +
+      'ORDER BY rowid DESC LIMIT ?) CROSS JOIN passages p ON p.rowid = r ORDER BY r DESC';
+  else if (f.sql === '')
+    sql =
+      `${PICK} FROM (SELECT rowid AS r, ${BM25} AS s FROM passages_fts WHERE passages_fts MATCH ? ` +
+      'ORDER BY s, rowid LIMIT ?) CROSS JOIN passages p ON p.rowid = r ORDER BY s, r';
+  else
+    sql =
+      `${PICK} FROM passages_fts CROSS JOIN passages p ON p.rowid = passages_fts.rowid ` +
+      `WHERE passages_fts MATCH ?${f.sql} ORDER BY ` +
+      `${newest ? 'passages_fts.rowid DESC' : `${BM25}, p.rowid`} LIMIT ?`;
+  return store.db
+    .prepare(sql)
+    .all(match, ...f.params, LANE_DEPTH)
+    .map((r) => ({
+      rowid: num(r['rowid']),
+      lastAt: num(r['last_at']),
+      project: typeof r['project'] === 'string' ? r['project'] : null,
+    }));
 }
 
 function exists(store: Store, match: string, f: Filter): boolean {
-  return (
-    store.db
-      .prepare(
-        'SELECT 1 AS x FROM passages_fts JOIN passages p ON p.rowid = passages_fts.rowid ' +
-          `WHERE passages_fts MATCH ?${f.sql} LIMIT 1`,
-      )
-      .get(match, ...f.params) !== undefined
-  );
+  const sql =
+    f.sql === ''
+      ? 'SELECT 1 AS x FROM passages_fts WHERE passages_fts MATCH ? LIMIT 1'
+      : 'SELECT 1 AS x FROM passages_fts CROSS JOIN passages p ON p.rowid = passages_fts.rowid ' +
+        `WHERE passages_fts MATCH ?${f.sql} LIMIT 1`;
+  return store.db.prepare(sql).get(match, ...f.params) !== undefined;
 }
 
 /** How many passages have the term anywhere, from the FTS vocabulary. */
@@ -135,17 +161,43 @@ function docFrequency(store: Store, term: string): number {
   return num(store.db.prepare('SELECT doc FROM passages_vocab WHERE term = ?').get(term)?.['doc']);
 }
 
-/**
- * The query's rare terms: those in under 5% of passages, or else the single rarest.
- * They decide whether there's a direct match.
- */
-function rareTerms(store: Store, ts: readonly string[]): string[] {
-  const total = num(store.db.prepare('SELECT count(*) AS n FROM passages').get()?.['n']);
-  const df = ts.map((t) => ({ t, n: docFrequency(store, t) }));
-  const rare = df.filter((d) => d.n < total * 0.05).map((d) => d.t);
+/** A term in under this share of passages is rare: rare terms decide a direct match. */
+export const RARE_SHARE = 0.05;
+/** A term in more than this share of passages is too common to search the OR lanes by. */
+export const COMMON_SHARE = 0.2;
+
+interface TermStats {
+  /** Passages in the index, near enough: rowids only grow, so deletes leave gaps. */
+  total: number;
+  df: ReadonlyMap<string, number>;
+}
+
+function termStats(store: Store, ts: readonly string[]): TermStats {
+  const total = num(store.db.prepare('SELECT max(rowid) AS n FROM passages').get()?.['n']);
+  return { total, df: new Map(ts.map((t) => [t, docFrequency(store, t)])) };
+}
+
+/** The query's rare terms, or else the single rarest. */
+function rareTerms(ts: readonly string[], s: TermStats): string[] {
+  const df = ts.map((t) => ({ t, n: s.df.get(t) ?? 0 }));
+  const rare = df.filter((d) => d.n < s.total * RARE_SHARE).map((d) => d.t);
   if (rare.length > 0) return rare;
   const rarest = [...df].sort((a, b) => a.n - b.n)[0];
   return rarest === undefined ? [] : [rarest.t];
+}
+
+/**
+ * The terms the OR lanes search by. Those lanes rank every passage that has any of
+ * their terms, so one term found nearly everywhere, such as "ts" from every .ts path,
+ * makes them rank most of the index while adding little. Such terms are left out
+ * when the query has others that some passage has. The all and phrase lanes keep
+ * every term.
+ */
+function selectiveTerms(ts: readonly string[], s: TermStats): string[] {
+  const present = ts.filter((t) => (s.df.get(t) ?? 0) > 0);
+  const kept = present.filter((t) => (s.df.get(t) ?? 0) <= s.total * COMMON_SHARE);
+  if (kept.length > 0) return kept;
+  return present.length > 0 ? present : [...ts];
 }
 
 export function search(store: Store, text: string, options: SearchOptions = {}): SearchResult {
@@ -153,14 +205,29 @@ export function search(store: Store, text: string, options: SearchOptions = {}):
   const limit = Math.min(Math.max(1, options.limit ?? DEFAULT_LIMIT), MAX_LIMIT);
   if (ts.length === 0) return { terms: ts, direct: false, missing: [], hits: [] };
   const f = filterOf(options);
+  const stats = termStats(store, ts);
+  const some = selectiveTerms(ts, stats);
+
+  // Upper bounds on each lane's match, from the vocabulary: an AND or a phrase matches
+  // at most its rarest term, an OR at most the sum, and either at most the project.
+  const df = (t: string): number => stats.df.get(t) ?? 0;
+  const inScope = f.scope === null ? Infinity : docFrequency(store, f.scope);
+  const andSize = Math.min(inScope, ...ts.map(df));
+  const orSize = Math.min(
+    inScope,
+    some.reduce((n, t) => n + df(t), 0),
+  );
+  const rankLimit = options.rankLimit ?? RANK_LIMIT;
+  const inText = (q: string): string => ftsQuery('{body files}', q, f);
 
   const lanes = new Map<LaneName, Candidate[]>();
-  lanes.set('all', lane(store, allOf(ts), f));
+  lanes.set('all', lane(store, inText(allOf(ts)), f, andSize > rankLimit));
   if (ts.length > 1) {
-    lanes.set('any', lane(store, anyOf(ts), f));
-    lanes.set('phrase', lane(store, phrase(ts), f));
+    if (some.length > 1 || some.length < ts.length)
+      lanes.set('any', lane(store, inText(anyOf(some)), f, orSize > rankLimit));
+    lanes.set('phrase', lane(store, inText(phrase(ts)), f, andSize > rankLimit));
   }
-  lanes.set('files', lane(store, inFiles(ts), f));
+  lanes.set('files', lane(store, ftsQuery('files', anyOf(some), f), f, orSize > rankLimit));
 
   const pool = new Map<number, Candidate>();
   for (const list of lanes.values()) for (const c of list) pool.set(c.rowid, c);
@@ -194,9 +261,9 @@ export function search(store: Store, text: string, options: SearchOptions = {}):
     )
     .slice(0, limit);
 
-  const rare = rareTerms(store, ts);
-  const missing = rare.filter((t) => !exists(store, allOf([t]), f));
-  const direct = missing.length === 0 && exists(store, allOf(rare), f);
+  const rare = rareTerms(ts, stats);
+  const missing = rare.filter((t) => !exists(store, inText(allOf([t])), f));
+  const direct = missing.length === 0 && exists(store, inText(allOf(rare)), f);
 
   const ids = ranked.map(([rowid]) => rowid);
   const snippets = new Map<number, string>();
@@ -209,7 +276,7 @@ export function search(store: Store, text: string, options: SearchOptions = {}):
         `SELECT rowid, snippet(passages_fts, 0, ?, ?, '…', 16) AS s FROM passages_fts ` +
           `WHERE passages_fts MATCH ? AND rowid IN (${placeholders})`,
       )
-      .all(marks[0], marks[1], anyOf(ts), ...ids))
+      .all(marks[0], marks[1], `{body files} : (${anyOf(ts)})`, ...ids))
       snippets.set(num(r['rowid']), str(r['s']));
     for (const r of store.db
       .prepare(`SELECT * FROM passages WHERE rowid IN (${placeholders})`)

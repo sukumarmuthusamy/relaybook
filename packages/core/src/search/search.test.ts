@@ -6,7 +6,7 @@ import { Store } from '../store/store.ts';
 import { SessionBuilder } from '../test-support/events.ts';
 import { fileHistory, recentSessions } from './file.ts';
 import { allOf, anyOf, inFiles, MAX_TERMS, phrase, terms } from './query.ts';
-import { readPassage, search } from './search.ts';
+import { readPassage, RRF_K, search } from './search.ts';
 
 describe('query', () => {
   it('splits terms like the unicode61 tokenizer with diacritics removed', () => {
@@ -101,6 +101,36 @@ describe('search', () => {
     expect(r.hits[0]?.lanes).toContain('project');
     const other = search(store, 'add function calc', { project: 'proj-b', allProjects: true });
     expect(other.hits[0]?.session).toBe('sess-c');
+  });
+
+  it('ranks newest first when a lane could match more passages than it scores', () => {
+    const r = search(store, 'routine', { project: 'proj-a', rankLimit: 5 });
+    // First in the all lane and in the recent lane: the newest noise passage.
+    expect(r.hits[0]?.prompt).toBe('routine change number 29 to the build');
+    expect(r.hits[0]?.score).toBeCloseTo(2 / (RRF_K + 1));
+    expect(r.hits).toHaveLength(10);
+  });
+
+  it('keeps a project whose id is a path to that project', () => {
+    const d = mkdtempSync(path.join(tmpdir(), 'rb-scope-'));
+    const s = Store.open(path.join(d, 'index.db'));
+    try {
+      const near = ['C:\\work\\x y', 'C:\\work\\x', '/work/x y'];
+      s.indexEvents(
+        near.flatMap(
+          (p, i) =>
+            new SessionBuilder(`s${String(i)}`, { project: p }).start().prompt('zebra').events,
+        ),
+      );
+      for (const [i, p] of near.entries())
+        expect(search(s, 'zebra', { project: p }).hits.map((h) => h.session)).toEqual([
+          `s${String(i)}`,
+        ]);
+      expect(search(s, 'zebra', { project: null }).hits).toEqual([]);
+    } finally {
+      s.close();
+      rmSync(d, { recursive: true, force: true });
+    }
   });
 
   it('matches edited file paths', () => {

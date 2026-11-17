@@ -305,6 +305,37 @@ describe('Store', () => {
     s.close();
   });
 
+  it('rebuilds in the order sessions started, so rowids follow time', () => {
+    // File names sort the other way round from start times.
+    write(new SessionBuilder('a-late', { at: Date.UTC(2026, 9, 2) }).start().prompt('late'));
+    write(new SessionBuilder('b-early', { at: Date.UTC(2026, 9, 1) }).start().prompt('early'));
+    const s = Store.open(indexFile());
+    s.catchUp(journal);
+    const order = s.db
+      .prepare('SELECT session FROM passages ORDER BY rowid')
+      .all()
+      .map((r) => r['session']);
+    expect(order).toEqual(['b-early', 'a-late']);
+    s.close();
+  });
+
+  it('drops a version 1 index on upgrade and catches up from the journal', () => {
+    const [a] = sample();
+    if (a === undefined) throw new Error();
+    write(a);
+    const old = openDb(indexFile());
+    migrate(old, MIGRATIONS.slice(0, 1));
+    old.exec("INSERT INTO meta (key, value) VALUES ('clean', '1')");
+    old.close();
+    const s = Store.open(indexFile());
+    expect(schemaVersion(s.db)).toBe(SCHEMA_VERSION);
+    expect(s.getMeta('clean')).toBe('0');
+    expect(s.stats().events).toBe(0);
+    expect(s.catchUp(journal).events).toBe(a.events.length);
+    expect(s.stats().passages).toBeGreaterThan(0);
+    s.close();
+  });
+
   it('catches up after a sync stopped between the journal and the index', () => {
     const [a, child] = sample();
     if (a === undefined || child === undefined) throw new Error();
@@ -392,7 +423,7 @@ describe('Store', () => {
     db.exec('PRAGMA user_version = 99');
     db.close();
     expect(() => Store.open(indexFile(), { readOnly: true })).toThrow(/schema version 99/);
-    expect(() => Store.open(indexFile())).toThrow(/knows up to 1/);
+    expect(() => Store.open(indexFile())).toThrow(`knows up to ${String(SCHEMA_VERSION)}`);
     deleteIndex(indexFile());
     Store.open(indexFile()).close();
   });

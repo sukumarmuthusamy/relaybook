@@ -72,6 +72,8 @@ const emptyReport = (): ToolReport => ({
 
 /** Index meta key: '1' when the last writer finished, so the index matches the journal. */
 export const META_CLEAN = 'clean';
+/** Page cache for a rebuild, in KiB. */
+export const REBUILD_CACHE_KIB = 262_144;
 export const META_LAST_SYNC = 'last_sync';
 
 /**
@@ -219,7 +221,8 @@ export function rebuild(home: Home, log: Logger): RebuildReport {
   ensureHome(home);
   return withLock(home.lock, () => {
     deleteIndex(home.index);
-    const store = Store.open(home.index);
+    // A larger page cache for the one big write; the event id index takes random inserts.
+    const store = Store.open(home.index, { cacheKiB: REBUILD_CACHE_KIB });
     try {
       store.setMeta(META_CLEAN, '0');
       const r = store.catchUp(home.journal);

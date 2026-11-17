@@ -5,6 +5,7 @@
 // byte 0. Event ids are unique, so a line written twice to the journal (a crash between
 // the journal write and the cursor save) is indexed once.
 
+import { createHash } from 'node:crypto';
 import { closeSync, openSync, readSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { RelayEvent, Tool } from '../events.ts';
@@ -44,6 +45,20 @@ export interface StoreStats {
   byTool: Record<string, number>;
   lastAt: number | null;
 }
+
+/**
+ * The full-text token for a passage's project, so a search in one project is an FTS5
+ * match. A hash, because a project id can be a path, which the tokenizer would split.
+ */
+export function scopeToken(project: string | null): string {
+  const hash = createHash('sha256')
+    .update(project ?? '\u0000')
+    .digest('hex');
+  return `p${hash.slice(0, 24)}`;
+}
+
+/** Journal lines indexed per transaction when catching up or rebuilding. */
+export const CATCH_UP_BATCH = 50_000;
 
 const BASE_KEYS = new Set(['v', 'id', 'kind', 'tool', 'session', 'project', 'at']);
 
@@ -116,6 +131,31 @@ function passageFromRow(row: Row): PassageState & { rowid: number } {
     tests: num(row['tests']),
     failed: num(row['failed']),
   };
+}
+
+/**
+ * The time of a journal file's first event, from its first line. A file whose first
+ * line can't be read sorts last.
+ */
+function firstEventAt(file: string): number {
+  let fd: number;
+  try {
+    fd = retryBusy(() => openSync(file, 'r'));
+  } catch {
+    return Number.MAX_SAFE_INTEGER;
+  }
+  try {
+    const buf = Buffer.alloc(16_384);
+    const n = readSync(fd, buf, 0, buf.length, 0);
+    const end = buf.subarray(0, n).indexOf(0x0a);
+    const value: unknown = JSON.parse(buf.subarray(0, end === -1 ? n : end).toString('utf8'));
+    const at = typeof value === 'object' && value !== null ? (value as Row)['at'] : undefined;
+    return typeof at === 'number' ? at : Number.MAX_SAFE_INTEGER;
+  } catch {
+    return Number.MAX_SAFE_INTEGER;
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** Reads `file` from `offset` to its last newline. */
@@ -294,8 +334,8 @@ export class Store {
     if (added === 0) return;
 
     const insertPassage = db.prepare(
-      'INSERT INTO passages (ref, tool, session, project, first_at, last_at, first_seq, prompt, body, files, tools, commands, tests, failed) ' +
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO passages (ref, tool, session, project, scope, first_at, last_at, first_seq, prompt, body, files, tools, commands, tests, failed) ' +
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     );
     const updatePassage = db.prepare(
       'UPDATE passages SET last_at = ?, body = ?, files = ?, tools = ?, commands = ?, tests = ?, failed = ? WHERE rowid = ?',
@@ -308,6 +348,7 @@ export class Store {
           p.tool,
           p.session,
           p.project,
+          scopeToken(p.project),
           p.firstAt,
           p.lastAt,
           p.firstSeq,
@@ -407,13 +448,35 @@ export class Store {
   catchUp(journalDir: string): IndexResult {
     const total: IndexResult = { events: 0, duplicates: 0, bad: 0 };
     const seen = new Set<string>();
-    for (const entry of listJournal(journalDir)) {
-      seen.add(`${entry.tool}\u0000${path.basename(entry.file)}`);
-      const r = this.indexJournalFile(entry.tool, entry.file);
-      if (r === null) continue;
-      total.events += r.events;
-      total.duplicates += r.duplicates;
-      total.bad += r.bad;
+    let entries = listJournal(journalDir);
+    // Into an empty index (a rebuild), sessions go in the order they started, so rowids
+    // follow time the way they do when sessions arrive one sync at a time. Search relies
+    // on that when it ranks only the newest matches of a very common word.
+    if (this.db.prepare('SELECT 1 AS x FROM passages LIMIT 1').get() === undefined) {
+      const at = new Map(entries.map((e) => [e.file, firstEventAt(e.file)]));
+      entries = [...entries].sort(
+        (a, b) => (at.get(a.file) ?? 0) - (at.get(b.file) ?? 0) || (a.file < b.file ? -1 : 1),
+      );
+    }
+    // Files are indexed in batches, one transaction each. A commit per file would make
+    // FTS5 write and merge a new segment for every session, which made a rebuild of
+    // 10,000 sessions spend most of its time committing.
+    let i = 0;
+    while (i < entries.length) {
+      this.db.transaction(() => {
+        let work = 0;
+        while (i < entries.length && work < CATCH_UP_BATCH) {
+          const entry = entries[i++];
+          if (entry === undefined) break;
+          seen.add(`${entry.tool}\u0000${path.basename(entry.file)}`);
+          const r = this.indexJournalFile(entry.tool, entry.file);
+          if (r === null) continue;
+          work += r.events + r.duplicates + r.bad;
+          total.events += r.events;
+          total.duplicates += r.duplicates;
+          total.bad += r.bad;
+        }
+      });
     }
     for (const row of this.db.prepare('SELECT tool, name, session FROM journal_files').all()) {
       const tool = row['tool'];
