@@ -7,7 +7,8 @@
 //   {PRIVATE} the word PRIVATE (so a key header isn't a literal in the source)
 //
 // Classes: U upper case and digits, L lower case and digits, A letters and digits,
-// H lower-case hex, D digits, B base64url, S base64, X upper-case letters, Y letters.
+// H lower-case hex, D digits, B base64url, S base64, X upper-case letters, Y letters,
+// W lower-case letters.
 
 export type Rng = () => number;
 
@@ -37,6 +38,7 @@ export const CLASSES: Readonly<Record<string, string>> = {
   S: `${UPPER}${LOWER}${DIGITS}+/`,
   X: UPPER,
   Y: UPPER + LOWER,
+  W: LOWER,
 };
 
 export function pick(rng: Rng, chars: string, n: number): string {
@@ -55,7 +57,7 @@ export function choose<T>(rng: Rng, items: readonly T[]): T {
   return item;
 }
 
-const PLACEHOLDER = /\{([ULAHDBSXY])(\d{1,4})(?:-(\d{1,4}))?\}|\{PRIVATE\}/g;
+const PLACEHOLDER = /\{([ULAHDBSXYW])(\d{1,4})(?:-(\d{1,4}))?\}|\{PRIVATE\}/g;
 
 export function expand(template: string, rng: Rng): string {
   return template.replace(

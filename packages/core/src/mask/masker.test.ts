@@ -131,6 +131,64 @@ describe('text that already holds a [masked: token', () => {
   });
 });
 
+describe('credential shapes from the security review', () => {
+  const rng = seededRng(13);
+  const w = (n: number): string => expand(`{W${String(n)}}`, rng);
+
+  // [label, text before, secret, text after]
+  const cases: [string, string, string, string][] = [
+    [
+      'a quoted docker password with spaces',
+      'docker login -u admin -p "',
+      `my ${w(6)} 123!`,
+      '" r.io',
+    ],
+    ['a quoted curl password with spaces', "curl -u 'admin:", `my ${w(6)} 9`, "' https://x.io"],
+    ['a dotted password', 'password=', `db.${w(6)}123!`, ''],
+    ['a password with a dot in the middle', 'password=', `${w(11)}.p4ss`, ''],
+    ['a short quoted password', 'password="', `p4${w(2)}!`, '"'],
+    ['a short env password', 'DB_PASS=', `${w(2)}12!`, ''],
+    ['a lower-case password', 'password=', w(9), ''],
+    ['a long lower-case passphrase', 'password=', w(25), ''],
+  ];
+
+  it.each(cases)('masks %s', (_label, before, secret, after) => {
+    const out = masker.mask(`${before}${secret}${after}`);
+    expect(out).toMatch(/\[masked:[a-z-]+\]/);
+    // No 4-character piece of the secret survives, and the text around it does.
+    const around = `${before} ${after}`;
+    for (let i = 0; i + 4 <= secret.length; i++) {
+      const piece = secret.slice(i, i + 4);
+      if (!around.includes(piece)) expect(out, piece).not.toContain(piece);
+    }
+    expect(out.startsWith(before) && out.endsWith(after)).toBe(true);
+  });
+
+  it('masks a PuTTY key, LF or CRLF', () => {
+    for (const nl of ['\n', '\r\n']) {
+      const priv = expand('{S64}', rng);
+      const ppk = [
+        'PuTTY-User-Key-File-2: ssh-rsa',
+        'Encryption: none',
+        'Comment: rsa-key',
+        'Public-Lines: 1',
+        expand('{S64}', rng),
+        'Private-Lines: 1',
+        priv,
+        expand('Private-MAC: {H40}', rng),
+      ].join(nl);
+      const out = masker.mask(`saved:${nl}${ppk}${nl}done`);
+      expect(out).toBe(`saved:${nl}${maskToken('putty-private-key')}${nl}done`);
+    }
+  });
+
+  it('stops a cut-short key at the end of its JSON string', () => {
+    const body = expand('{S64}', rng);
+    const text = `{"k":"-----BEGIN ${PRIVATE} KEY-----\\n${body}","safe":"public"}`;
+    expect(masker.mask(text)).toBe(`{"k":"${maskToken('private-key-block')}","safe":"public"}`);
+  });
+});
+
 describe('entropy pass', () => {
   it('measures entropy in bits per character', () => {
     expect(shannonEntropy('')).toBe(0);

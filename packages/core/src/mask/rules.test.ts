@@ -122,7 +122,14 @@ describe('regex cost on 1 MB of adversarial text', () => {
     'eyJa.',
     'Authorization: Bearer ',
     'docker login ',
+    'docker login -p "',
+    '-u "a:',
     'mysql ',
+    'password=a',
+    'DB_PASS=',
+    'PuTTY-User-Key-File-2: x\n',
+    'PuTTY-User-Key-File-2: x\nA: ',
+    'Bearer [',
   ];
 
   /** Inputs built from the rule's own test strings: near-misses repeated. */

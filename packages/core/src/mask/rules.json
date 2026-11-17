@@ -93,9 +93,14 @@
     },
     {
       "id": "openai-key",
-      "pattern": "\\bsk-(?:proj-|svcacct-|admin-)?(?:(?=[A-Za-z_-]{0,29}[0-9])|(?=[A-Za-z0-9]{20})(?=[a-z0-9]{0,19}[A-Z])(?=[A-Z0-9]{0,19}[a-z]))[A-Za-z0-9_-]{20,250}",
+      "pattern": "\\bsk-(?:proj-|svcacct-|admin-)?(?:(?=[A-Za-z_-]{0,29}[0-9])|(?=[A-Za-z0-9_-]{20})(?=[a-z0-9_-]{0,19}[A-Z])(?=[A-Z0-9_-]{0,19}[a-z]))[A-Za-z0-9_-]{20,250}",
       "flags": "",
-      "mustMatch": ["sk-proj-{B20}9{B100}", "sk-{A10}7{A37}", "sk-Ab{Y28}{A18}"],
+      "mustMatch": [
+        "sk-proj-{B20}9{B100}",
+        "sk-{A10}7{A37}",
+        "sk-Ab{Y28}{A18}",
+        "sk-proj-Qw{Y15}-{Y60}"
+      ],
       "mustNotMatch": ["sk-short", "sk-loading-spinner-container"]
     },
     {
@@ -184,7 +189,7 @@
     },
     {
       "id": "private-key-block",
-      "pattern": "-----BEGIN[A-Z0-9 ]{0,40} PRIVATE KEY(?: BLOCK)?-----(?:\\r?\\n(?:[A-Za-z-]{1,40}: [^\\r\\n]{0,200}\\r?\\n){0,10}[ \\t\\r]{0,20}(?=\\n))?(?:(?!-----|\\n[ \\t\\r]{0,20}\\n)[\\s\\S]){0,20000}(?:-----END[A-Z0-9 ]{0,40} PRIVATE KEY(?: BLOCK)?-----)?",
+      "pattern": "-----BEGIN[A-Z0-9 ]{0,40} PRIVATE KEY(?: BLOCK)?-----(?:\\r?\\n(?:[A-Za-z-]{1,40}: [^\\r\\n]{0,200}\\r?\\n){0,10}[ \\t\\r]{0,20}(?=\\n))?(?:(?!-----|\\n[ \\t\\r]{0,20}\\n)[^\"]){0,20000}(?:-----END[A-Z0-9 ]{0,40} PRIVATE KEY(?: BLOCK)?-----)?",
       "flags": "",
       "mustMatch": [
         "-----BEGIN RSA {PRIVATE} KEY-----\n{S64}\n{S64}\n{S20}==\n-----END RSA {PRIVATE} KEY-----",
@@ -193,6 +198,16 @@
         "-----BEGIN RSA {PRIVATE} KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,{H32}\n\n{S64}\n-----END RSA {PRIVATE} KEY-----"
       ],
       "mustNotMatch": ["-----BEGIN PUBLIC KEY-----\n{S64}\n-----END PUBLIC KEY-----"]
+    },
+    {
+      "id": "putty-private-key",
+      "pattern": "PuTTY-User-Key-File-[0-9]{1,2}: [^\\r\\n]{1,100}(?:\\r?\\n(?!Private-MAC: )(?:[A-Za-z0-9-]{1,40}: [^\\r\\n]{0,200}|[A-Za-z0-9+/=]{1,1000})){0,400}(?:\\r?\\nPrivate-MAC: [^\\r\\n]{0,200})?",
+      "flags": "",
+      "mustMatch": [
+        "PuTTY-User-Key-File-2: ssh-rsa\nEncryption: none\nComment: rsa-key-{D8}\nPublic-Lines: 2\n{S64}\n{S20}\nPrivate-Lines: 2\n{S64}\n{S30}==\nPrivate-MAC: {H40}",
+        "PuTTY-User-Key-File-3: ssh-ed25519\r\nEncryption: aes256-cbc\r\nComment: k\r\nPublic-Lines: 1\r\n{S64}\r\nKey-Derivation: Argon2id\r\nArgon2-Memory: 8192\r\nArgon2-Salt: {H32}\r\nPrivate-Lines: 1\r\n{S64}\r\nPrivate-MAC: {H64}"
+      ],
+      "mustNotMatch": ["Open the key in PuTTYgen and save it", "PuTTY-User-Key-File-2:"]
     },
     {
       "id": "authorization-header",
@@ -221,16 +236,25 @@
     },
     {
       "id": "cli-user-password",
-      "pattern": "(?:^|\\s)(?:-u|--user)(?:\\s{1,5}|=)[\"']?[^\\s:'\"]{1,256}:(?<secret>[^\\s'\"]{1,256})",
+      "pattern": "(?:^|\\s)(?:-u|--user)(?:\\s{1,5}|=)(?:\"[^\\s:\"]{1,256}:(?<secret>[^\"\\n]{1,256})\"?|'[^\\s:']{1,256}:(?<secret2>[^'\\n]{1,256})'?|[^\\s:'\"]{1,256}:(?<secret3>[^\\s'\"]{1,256}))",
       "flags": "",
-      "mustMatch": ["curl -u admin:{A20} https://api.example.com", "curl --user=ci:{A12}x"],
-      "mustNotMatch": ["git push -u origin main"]
+      "mustMatch": [
+        "curl -u admin:{A20} https://api.example.com",
+        "curl --user=ci:{A12}x",
+        "curl -u \"admin:{A6} {A6}!\" https://api.example.com",
+        "curl -u 'ci:{A8} {A4}' -X POST https://x.example.com"
+      ],
+      "mustNotMatch": ["git push -u origin main", "curl -u \"admin\" https://x.example.com"]
     },
     {
       "id": "docker-login-password",
-      "pattern": "\\b(?:docker|podman)[ \\t]{1,5}login(?:[ \\t]{1,5}(?!-p[ \\t=]|--password[ \\t=])(?=((?:(?!docker|podman)[^\\s]){1,256}))\\1(?![^\\s])){0,10}[ \\t]{1,5}(?:-p|--password)(?:[ \\t]{1,5}|=)[\"']?(?<secret>[^\\s'\"]{1,256})",
+      "pattern": "\\b(?:docker|podman)[ \\t]{1,5}login(?:[ \\t]{1,5}(?!-p[ \\t=]|--password[ \\t=])(?=((?:(?!docker|podman)[^\\s]){1,256}))\\1(?![^\\s])){0,10}[ \\t]{1,5}(?:-p|--password)(?:[ \\t]{1,5}|=)(?:\"(?<secret>[^\"\\n]{1,256})\"?|'(?<secret2>[^'\\n]{1,256})'?|(?<secret3>[^\\s'\"]{1,256}))",
       "flags": "",
-      "mustMatch": ["docker login -u ci -p {A20} registry.example.com"],
+      "mustMatch": [
+        "docker login -u ci -p {A20} registry.example.com",
+        "docker login -u admin -p \"{A6} {A6}!\" registry.example.com",
+        "podman login --password='{A8} {A4}' quay.io"
+      ],
       "mustNotMatch": ["docker login --password-stdin"]
     },
     {
@@ -260,7 +284,7 @@
     },
     {
       "id": "secret-assignment",
-      "pattern": "(?:secret|token|passw(?:or)?d|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?token|credentials?)(?![a-z])[a-z0-9_.-]{0,30}[\"']?\\s{0,5}(?::=|=>|[:=])\\s{0,5}(?![$<%*]|\\{\\{)(?:\"(?<secret>(?![$<%*]|\\{\\{)[^\"\\n]{6,500})\"|'(?<secret2>(?![$<%*]|\\{\\{)[^'\\n]{6,500})'|(?<secret3>(?=[^\\s'\"(),;\\[\\]{}<>`&]{0,200}[0-9!@#%^*+/=~])(?![$<%*])[^\\s'\"(),;\\[\\]{}<>`.&]{6,200}))",
+      "pattern": "(?:secret|token|passw(?:or)?d|(?<![a-z])(?:pass(?:phrase)?|pwd)|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?token|credentials?)(?![a-z])[a-z0-9_.-]{0,30}[\"']?\\s{0,5}(?::=|=>|[:=])\\s{0,5}(?![$<%*]|\\{\\{)(?:\"(?<secret>(?![$<%*]|\\{\\{)[^\"\\n]{3,500})\"|'(?<secret2>(?![$<%*]|\\{\\{)[^'\\n]{3,500})'|(?<secret3>(?=[^\\s'\"(),;\\[\\]{}<>`&]{0,200}[0-9!@#%^*+/=~])(?![$<%*]|[0-9]{1,5}(?![^\\s'\"(),;\\[\\]{}<>`&]))[^\\s'\"(),;\\[\\]{}<>`&]{4,200}))",
       "flags": "i",
       "mustMatch": [
         "DB_PASSWORD={A12}9",
@@ -268,11 +292,19 @@
         "password: \"{A6} {A6}\"",
         "client_secret = '{A30}'",
         "{\"token\": \"{A20}\"}",
-        "_authToken={H8}-{H4}-{H4}-{H4}-{H12}"
+        "_authToken={H8}-{H4}-{H4}-{H4}-{H12}",
+        "password=db.{L4}{D3}!",
+        "password={L11}.{L1}{D1}{L2}",
+        "password=\"{L1}{D1}{L2}!\"",
+        "DB_PASS={L2}{D2}!",
+        "mysql_pwd: '{A3}'"
       ],
       "mustNotMatch": [
         "token: string;",
         "max_tokens: 4096",
+        "token_count: 1234",
+        "bypass = \"{A6}\"",
+        "compass: '{A6}'",
         "const token = getToken();",
         "password: ********",
         "TOKEN: ${{ secrets.TOKEN }}",
@@ -282,14 +314,45 @@
     },
     {
       "id": "env-assignment",
-      "pattern": "(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|AUTH_?TOKEN|CREDENTIALS?)(?![A-Z])[A-Z0-9_]{0,30}=(?![$<%*]|\\{\\{)(?=[^\\s'\"]{0,500}[^\\s'\"0-9])(?<secret>[^\\s'\"]{6,500})",
+      "pattern": "(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|AUTH_?TOKEN|CREDENTIALS?|(?<![A-Z0-9])(?:PG)?(?:PASS|PWD))(?![A-Z])[A-Z0-9_]{0,30}=(?![$<%*]|\\{\\{|(?:true|false|null|none|yes|no|on|off|TRUE|FALSE|NULL|NONE|YES|NO|ON|OFF)(?![^\\s'\"]))(?=[^\\s'\"]{0,500}[^\\s'\"0-9])(?<secret>[^\\s'\"]{4,500})",
       "flags": "",
-      "mustMatch": ["DB_PASSWORD={A10}", "export STRIPE_SECRET_KEY={A24}"],
+      "mustMatch": [
+        "DB_PASSWORD={A10}",
+        "export STRIPE_SECRET_KEY={A24}",
+        "DB_PASS={L2}{D2}!",
+        "MYSQL_PWD={A4}",
+        "PGPASSWORD={W8}",
+        "GITHUB_TOKEN={W4}"
+      ],
       "mustNotMatch": [
         "MAX_TOKENS=100000",
         "TOKEN_COUNT=5",
         "GH_TOKEN=${{ secrets.X }}",
-        "API_KEY=$API_KEY"
+        "API_KEY=$API_KEY",
+        "BYPASS_MODE=fast",
+        "COMPASS_DIR=north",
+        "PASSWORD_REQUIRED=true",
+        "SECRET_SCANNING=off"
+      ]
+    },
+    {
+      "id": "password-word",
+      "pattern": "(?<![a-z0-9])(?:pg)?(?:passphrase|passw(?:or)?d|pass|pwd)=(?!(?:null|none|nil|true|false|undefined|string|empty)(?![a-z0-9_]))(?<secret>[a-z]{4,200})(?![a-z0-9_(),.\\[\\]{}-])",
+      "flags": "i",
+      "mustMatch": [
+        "password={W9}",
+        "DB_PASSWORD={X6}",
+        "PGPASSWORD={W8} psql -h db",
+        "https://x.example.com/login?user=ci&pass={W10}&next=/",
+        "passphrase={W24}"
+      ],
+      "mustNotMatch": [
+        "connect(user=user, password=password)",
+        "password=null",
+        "bypass=fastlane",
+        "password=config.password",
+        "password=getPassword()",
+        "password=hunter2"
       ]
     },
     {
