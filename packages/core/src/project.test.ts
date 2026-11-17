@@ -1,0 +1,109 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { canonicalPath } from './paths.ts';
+import { oldestRoot, projectOf, ProjectResolver, type GitRunner } from './project.ts';
+
+const A = 'a'.repeat(40);
+const B = 'b'.repeat(40);
+
+describe('oldestRoot', () => {
+  it('picks the oldest root commit, then the smaller hash', () => {
+    expect(oldestRoot(`${B} 200\n${A} 100\n`)).toBe(A);
+    expect(oldestRoot(`${B} 100\n${A} 100\n`)).toBe(A);
+    expect(oldestRoot(`${A} 100`)).toBe(A);
+  });
+
+  it('accepts sha-256 hashes and ignores junk', () => {
+    const long = 'c'.repeat(64);
+    expect(oldestRoot(`junk\n${long} 5\n`)).toBe(long);
+    expect(oldestRoot('')).toBeNull();
+    expect(oldestRoot('fatal: bad revision')).toBeNull();
+  });
+});
+
+describe('projectOf with a fake git', () => {
+  it('falls back to the path when git finds no repository', () => {
+    const info = projectOf('/no/repo', () => null);
+    expect(info).toEqual({ id: canonicalPath('/no/repo'), root: null, source: 'path' });
+  });
+
+  it('falls back to the repository root when it has no commits', () => {
+    const git: GitRunner = (_cwd, args) => (args[0] === 'rev-parse' ? '/repo\n' : null);
+    expect(projectOf('/repo/src', git)).toEqual({
+      id: canonicalPath('/repo'),
+      root: canonicalPath('/repo'),
+      source: 'path',
+    });
+  });
+
+  it('caches per folder', () => {
+    let calls = 0;
+    const git: GitRunner = (_cwd, args) => {
+      calls++;
+      return args[0] === 'rev-parse' ? '/repo\n' : `${A} 1\n`;
+    };
+    const resolver = new ProjectResolver(git);
+    expect(resolver.resolve('/repo').id).toBe(A);
+    expect(resolver.resolve('/repo/').id).toBe(A);
+    expect(calls).toBe(2);
+  });
+});
+
+describe('projectOf with real git', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'rb-project-'));
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const env = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'Test',
+    GIT_AUTHOR_EMAIL: 'test@example.invalid',
+    GIT_COMMITTER_NAME: 'Test',
+    GIT_COMMITTER_EMAIL: 'test@example.invalid',
+    GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z',
+    GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z',
+  };
+  const git = (cwd: string, ...args: string[]): string =>
+    execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=', ...args], {
+      cwd,
+      env,
+      encoding: 'utf8',
+    }).trim();
+
+  it('gives two clones of one repository the same id, from the first commit', () => {
+    const origin = path.join(root, 'origin');
+    mkdirSync(origin);
+    git(origin, 'init', '-q');
+    writeFileSync(path.join(origin, 'a.txt'), 'a');
+    git(origin, 'add', 'a.txt');
+    git(origin, 'commit', '-q', '-m', 'first');
+    const first = git(origin, 'rev-parse', 'HEAD');
+    writeFileSync(path.join(origin, 'b.txt'), 'b');
+    git(origin, 'add', 'b.txt');
+    git(origin, 'commit', '-q', '-m', 'second');
+    git(root, 'clone', '-q', origin, 'clone');
+    mkdirSync(path.join(origin, 'sub'));
+
+    const a = projectOf(path.join(origin, 'sub'));
+    const b = projectOf(path.join(root, 'clone'));
+    expect(a).toMatchObject({ id: first, source: 'git' });
+    expect(b.id).toBe(first);
+    expect(a.root).toBe(canonicalPath(origin));
+  });
+
+  it('uses the path for a repository with no commits and for a plain folder', () => {
+    const empty = path.join(root, 'empty');
+    mkdirSync(empty);
+    git(empty, 'init', '-q');
+    expect(projectOf(empty)).toMatchObject({ id: canonicalPath(empty), source: 'path' });
+  });
+
+  it('uses the path for a folder that no longer exists', () => {
+    const gone = path.join(root, 'gone', 'x');
+    expect(projectOf(gone)).toEqual({ id: canonicalPath(gone), root: null, source: 'path' });
+  });
+});
