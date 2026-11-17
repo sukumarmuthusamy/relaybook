@@ -16,6 +16,7 @@ import { ConfigError, defaultConfig, loadConfig, parseConfig, saveConfig } from 
 import { appendFileSecure, retryBusy, writeFileAtomic } from './fsutil.ts';
 import { ensureHome, HomeError, resolveHome } from './home.ts';
 import { DROPPED, Logger } from './log.ts';
+import { canonicalPath } from './paths.ts';
 
 let dir: string;
 beforeEach(() => {
@@ -31,7 +32,8 @@ const mode = (p: string): number => statSync(p).mode & 0o777;
 describe('home', () => {
   it('uses RELAYBOOK_HOME when it is absolute', () => {
     const home = resolveHome({ RELAYBOOK_HOME: path.join(dir, 'h') }, '/ignored');
-    expect(home.root.toLowerCase()).toBe(path.join(dir, 'h').toLowerCase());
+    // Canonical, so symlinks (macOS /var) and Windows 8.3 short names are resolved.
+    expect(home.root).toBe(canonicalPath(path.join(dir, 'h')));
     expect(path.basename(home.index)).toBe('index.db');
   });
 
