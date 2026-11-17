@@ -1,6 +1,6 @@
 # 0001. SQLite driver for the search index
 
-- Status: proposed. The evidence covers Windows, Linux and macOS on Node 24 and 26.
+- Status: accepted. The evidence covers Windows, Linux and macOS on Node 24 and 26.
 - Date: 2026-11-16
 
 ## Context
