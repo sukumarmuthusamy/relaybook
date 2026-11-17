@@ -2,10 +2,10 @@
 
 Short records of technical decisions that are expensive to reverse. Each one says what was decided, why, what it costs, and what would make us revisit it.
 
-| ADR                          | Title                              | Status                              |
-| ---------------------------- | ---------------------------------- | ----------------------------------- |
-| [0001](0001-sqlite.md)       | SQLite driver for the search index | Provisional (Windows evidence only) |
-| [0002](0002-node-version.md) | Node.js 24 as the minimum version  | Accepted                            |
+| ADR                          | Title                              | Status   |
+| ---------------------------- | ---------------------------------- | -------- |
+| [0001](0001-sqlite.md)       | SQLite driver for the search index | Proposed |
+| [0002](0002-node-version.md) | Node.js 24 as the minimum version  | Accepted |
 
 ## Template
 
