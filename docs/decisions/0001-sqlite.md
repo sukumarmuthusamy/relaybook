@@ -152,4 +152,14 @@ The p95 range covers eight runs of the query set with the 32 MiB cache: two in t
 
 **`cache_size` and `mmap_size`:** we compared a 32 MiB and a 2 MiB page cache, each with a 256 MiB memory map and without one. The 2 MiB cache was slower (p95 85 to 87 ms). With the 32 MiB cache, mmap on and off changed places from run to run: 39 to 48 ms against 44 to 59 ms over three alternating rounds. The defaults stay at a 32 MiB cache and a 256 MiB map. A rebuild uses a 256 MiB cache, because the unique index on event ids takes random inserts.
 
-**Still open:** the rebuild misses its budget on this machine. Whether it meets it on Linux, and how far off Windows is with a current Node, comes from the CI run. If Linux misses too, the next step is to shrink the index: it keeps each prompt and reply in the events table and again in the passage text, and the index is twice the size of the journal.
+**On CI** (run 44161378105, Node 24.22.2 and SQLite 3.53.4 on every runner, one run each), every budget is met:
+
+| Runner          | Rebuild | Peak RSS | Search p50 | Search p95 | Sync of one session |
+| --------------- | ------- | -------- | ---------- | ---------- | ------------------- |
+| Ubuntu, 2 vCPU  | 164 s   | 703 MiB  | 4.7 ms     | 19.8 ms    | 59 and 70 ms        |
+| Windows, 2 vCPU | 176 s   | 455 MiB  | 8.6 ms     | 33.2 ms    | 101 and 105 ms      |
+| macOS, 5 vCPU   | 91 s    | 708 MiB  | 5.3 ms     | 24.7 ms    | 64 and 74 ms        |
+
+The search numbers use the default 32 MiB cache with mmap. Turning mmap off moved p95 by under 1 ms on every runner.
+
+**Still open:** the rebuild has little room on Linux and Windows: 164 and 176 s against 180 s. If it gets slower, the next step is to shrink the index. It keeps each prompt and reply in the events table and again in the passage text, and at 1.7 GB it's twice the size of the journal.
