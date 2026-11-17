@@ -6,6 +6,7 @@ export default defineConfig({
       'packages/*/src/**/*.test.ts',
       'spikes/sqlite/**/*.test.ts',
       'spikes/startup/**/*.test.ts',
+      'scripts/**/*.test.ts',
     ],
     // Dot-directories hold local tool state and scratch clones, never tests.
     exclude: ['**/node_modules/**', '**/dist/**', '**/.*/**'],
