@@ -10,3 +10,6 @@ export * from './lock.ts';
 export * from './log.ts';
 export * from './paths.ts';
 export * from './project.ts';
+
+export * from './mask/index.ts';
+export * from './offrecord.ts';
