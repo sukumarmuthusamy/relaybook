@@ -56,7 +56,7 @@ The corpus is synthetic text: 1,000,000 passages of 20 to 59 words from a skewed
 | ---------- | -------------- | ------ | ---------- | -------------- | ------- | -------- | --------- | --------- | --------- |
 | macOS 24   | node:sqlite    | 3.54.1 | 2.1 ms     | 24,883         | 46.1 s  | 2.4 s    | 4.1 ms    | 46.4 ms   | 462 ms    |
 | macOS 24   | better-sqlite3 | 3.53.4 | 6.4 ms     | 23,607         | 43.0 s  | 2.1 s    | 2.0 ms    | 27.1 ms   | 313 ms    |
-| macOS 26   | node:sqlite    | 3.54.1 | 2.1 ms     | 25,976         | 40.7 s  | 1.8 s    | 2.7 ms    | 32.6 ms   | 329 ms    |
+| macOS 26   | node:sqlite    | 3.54.1 | 2.1 ms     | 25,976         | 40.7 s  | 1.8 s    | 2.7 ms    | 32.6 ms   | 328 ms    |
 | macOS 26   | better-sqlite3 | 3.53.4 | 5.3 ms     | 27,212         | 43.9 s  | 2.0 s    | 2.0 ms    | 29.2 ms   | 318 ms    |
 | Ubuntu 24  | node:sqlite    | 3.53.4 | 3.0 ms     | 16,949         | 76.1 s  | 4.9 s    | 4.4 ms    | 42.6 ms   | 401 ms    |
 | Ubuntu 24  | better-sqlite3 | 3.53.4 | 8.4 ms     | 13,910         | 66.2 s  | 4.2 s    | 2.5 ms    | 38.8 ms   | 399 ms    |
