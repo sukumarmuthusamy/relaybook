@@ -21,6 +21,11 @@ export function flavorOf(p: string, host: NodeJS.Platform = process.platform): P
   return host === 'win32' ? 'win32' : 'posix';
 }
 
+/** True for a path that's absolute on Windows (drive, UNC, namespace) or on POSIX. */
+function isAbsoluteAnywhere(p: string): boolean {
+  return WIN_DRIVE.test(p) || WIN_UNC.test(p) || WIN_NAMESPACE.test(p) || p.startsWith('/');
+}
+
 /**
  * Drops the `\\?\` and `\\.\` prefixes. `\\?\UNC\server\share` becomes `\\server\share`.
  * Node adds the long-path prefix itself when it opens a file, so nothing is lost.
@@ -38,7 +43,9 @@ function stripNamespace(p: string): string {
  * It doesn't touch the file system.
  */
 export function normalizePath(input: string, cwd: string = process.cwd()): string {
-  const flavor = flavorOf(input);
+  // An absolute path says which OS it's from. A relative one belongs to the folder it's
+  // relative to, which can be from another OS than the host.
+  const flavor = isAbsoluteAnywhere(input) ? flavorOf(input) : flavorOf(cwd);
   if (flavor === 'win32') {
     const raw = stripNamespace(input).replace(/\//g, '\\');
     const base = flavorOf(cwd) === 'win32' ? stripNamespace(cwd).replace(/\//g, '\\') : null;

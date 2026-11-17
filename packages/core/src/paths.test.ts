@@ -53,10 +53,10 @@ describe('normalizePath (POSIX paths)', () => {
     expect(normalizePath(input, '/home')).toBe(expected);
   });
 
-  it('resolves a relative path against a POSIX cwd', () => {
-    // A relative path takes the host flavor, so only check this on POSIX hosts.
-    if (process.platform === 'win32') return;
+  it('resolves a relative path against a POSIX cwd on any host', () => {
+    // A relative path takes the flavor of the folder it's relative to, not the host's.
     expect(normalizePath('src/a.ts', '/repo')).toBe('/repo/src/a.ts');
+    expect(normalizePath('../b', '/repo/src')).toBe('/repo/b');
   });
 });
 
