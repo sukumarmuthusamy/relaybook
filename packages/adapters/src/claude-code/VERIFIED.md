@@ -1,10 +1,10 @@
 # Claude Code: verified format
 
 - **Claude Code version:** 2.1.318, on Windows 11.
-- **Date:** 2026-11-16.
+- **Date:** 2026-11-16; hooks, NotebookEdit and session end added 2026-11-17.
 - **Sources:**
-  - the official docs at code.claude.com: the MCP, settings and `.claude` directory pages
-  - two throwaway headless sessions (`claude -p`) in a scratch folder, with synthetic prompts
+  - the official docs at code.claude.com: the MCP, settings, `.claude` directory and hooks pages
+  - two throwaway headless sessions (`claude -p`) in a scratch folder, with synthetic prompts; on 2026-11-17, more headless sessions there with probe hooks in the project's `.claude/settings.json`
   - the fixtures in `packages/adapters/fixtures/claude-code/2.1.318/` come from those sessions. They keep only `user` and `assistant` records, with the scratch path replaced by `C:\work\demo`, thinking signatures removed, and API request and message ids replaced by placeholders.
 
 ## Where transcripts live (docs and disk)
@@ -41,6 +41,8 @@ Common keys:
 - **Bash, success:** `stdout`, `stderr`, `interrupted`, `isImage`, `noOutputExpected`. There's **no exit code field**, so the event's `exit` is `null`.
 - **Bash, failure:** `toolUseResult` is the string `"Error: Exit code <n>"`, and the `tool_result` has `is_error: true` with content `"Exit code <n>"`. The adapter parses `<n>` from that text.
 - **Task (subagent):** `status`, `prompt`, `agentId`, `agentType`, `toolsUsed`.
+- **NotebookEdit:** the input has `notebook_path`, `cell_id`, `new_source` and `edit_mode`. `toolUseResult` has `notebook_path`, `cell_id`, `cell_type`, `language`, `edit_mode`, `old_source`, `new_source`, `original_file`, `updated_file` and `error`. Neither has `filePath` or `file_path`.
+- **A call the permission check refused:** the `tool_result` has `is_error: true`, and `toolUseResult` is a string starting `"Error: "` that explains the refusal. The command never ran.
 
 `message.usage` on assistant records: `input_tokens`, `output_tokens`, plus the cache token counts. These become `usage` events, with `costUsd` always `null`.
 
@@ -55,12 +57,25 @@ Seen in 2.1.318:
 
 Several of these hold account identifiers, local configuration, or duplicates of message text. Reading them would store data the user never typed into a session, and would count messages twice.
 
+Text a hook adds is stored as an `attachment` record of type `hook_success` (with `hookEvent`, `content`, `stdout`, `stderr`, `exitCode` and `durationMs`), so skipping attachments also keeps text Relaybook itself injected out of the journal.
+
+## Hooks (2.1.318, Windows, headless `claude -p`)
+
+- **Configured** in the project's `.claude/settings.json`, in exec form (`"command": "node"` with `"args"`), so no shell runs. Headless sessions treat the folder as trusted and run project hooks; the docs say interactive sessions hold them back until the workspace trust dialog is accepted.
+- **Fired:** `SessionStart` (`source: "startup"`), `PostToolUse`, `Stop`, `SessionEnd` (`reason: "other"` for a headless session that finished). Stdin has `session_id`, `transcript_path`, `cwd`, `hook_event_name`; `Stop` adds `stop_hook_active`, `last_assistant_message`, `background_tasks` and `session_crons`.
+- **SessionStart output:** plain stdout reaches the model as `SessionStart:startup hook success: <text>` in a system reminder. The docs cap it at 10,000 characters.
+- **Duration:** the `hook_success` record's `durationMs` is the hook's time as Claude Code sees it.
+- **Detached processes:** a detached child started from `Stop` or `SessionEnd` outlived the hook.
+- **Killed session:** when the `claude -p` process was killed mid-turn, neither `Stop` nor `SessionEnd` ran, and the transcript has no end marker. Such a session's stop reason stays unknown.
+- **From the docs only, not observed:** `StopFailure` fires when a turn ends on an API error, with `error` one of `rate_limit`, `authentication_failed`, `oauth_org_not_allowed`, `account_on_hold`, `billing_error`, `invalid_request`, `model_not_found`, `server_error`, `max_output_tokens`, `cloud_credential_error`, `unknown`, and optional `error_details`. `SessionEnd` reasons are `clear`, `resume`, `logout`, `prompt_input_exit` and `other`.
+
 ## Not verified
 
-- **Session end:** whether a final record marks how a session ended (limit, `/exit`, crash). No `stop` events are written for Claude Code until this is verified.
 - **Compaction:** the shape of compaction and summary records.
-- **Live appends:** that a transcript is appended while the session runs. It's very likely, but the adapter doesn't rely on it: it never reads past the last complete line.
+- **Interactive sessions:** hooks and session end in an interactive or desktop session; the reasons other than `other`; `StopFailure` in practice.
 - **Other platforms:** macOS and Linux transcripts, and versions other than 2.1.318.
+
+A transcript is appended while the session runs: its size grew between hook calls of one session.
 
 ## Choices the parser makes
 
