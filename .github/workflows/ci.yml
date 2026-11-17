@@ -171,8 +171,14 @@ jobs:
       matrix:
         os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
         node: ${{ fromJSON(github.event_name == 'push' && '["24"]' || '["24","26"]') }}
+        # The oldest Node that engines allows, so a newer API can't slip in unnoticed.
+        include:
+          - os: ubuntu-latest
+            node: '24.15.0'
+          - os: windows-latest
+            node: '24.15.0'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -185,6 +191,134 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      # Manual runs repeat the incremental-equals-rebuild property with more cases.
+      - if: github.event_name == 'workflow_dispatch'
+        env:
+          PROPERTY_RUNS: '300'
+        run: npx vitest run packages/adapters/src/claude-code/sync.test.ts
+
+  coverage:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # The floors per package are in vitest.config.ts.
+      - run: npm run test:coverage
+
+  # The built CLI, as a user would run it: no source condition, no test runner.
+  build:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: node packages/cli/dist/bin.js --version
+      - name: MCP handshake
+        shell: bash
+        env:
+          RELAYBOOK_HOME: ${{ runner.temp }}/relaybook-home
+        run: |
+          set -euo pipefail
+          init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}'
+          out=$(printf '%s\n' "$init" | node packages/cli/dist/bin.js mcp)
+          echo "$out"
+          grep -q '"serverInfo":{"name":"relaybook"' <<< "$out"
+
+  mask-corpus:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: catch and false-positive rates
+        shell: bash
+        run: |
+          set -uo pipefail
+          npx vitest run packages/core/src/mask/corpus.test.ts 2>&1 | tee corpus.txt
+          status=${PIPESTATUS[0]}
+          grep -h 'masking corpus:' corpus.txt >> "$GITHUB_STEP_SUMMARY" || true
+          exit "$status"
+
+  # Pull requests run a small store and only report. Manual runs build the full store
+  # (10,000 sessions, 2,000,000 events) on every OS; there the budgets gate on Linux
+  # and are reported on Windows and macOS.
+  bench:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      SESSIONS: ${{ github.event_name == 'workflow_dispatch' && '10000' || '1000' }}
+      GATE: ${{ github.event_name == 'workflow_dispatch' && matrix.os == 'ubuntu-latest' }}
+      RESULT: bench-${{ matrix.os }}-${{ github.event_name == 'workflow_dispatch' && 'full' || 'smoke' }}.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - shell: bash
+        run: |
+          set -uo pipefail
+          args=(--sessions "$SESSIONS" --dir "$RUNNER_TEMP/bench" --out "$RESULT")
+          if [ "$GATE" = "true" ]; then args+=(--gate); fi
+          node --conditions=source --disable-warning=ExperimentalWarning bench/run.ts "${args[@]}" > /dev/null 2> bench.txt
+          status=$?
+          cat bench.txt
+          { echo '```'; cat bench.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ${{ env.RESULT }}
+          path: ${{ env.RESULT }}
+          if-no-files-found: warn
+          retention-days: 30
 
   spike-sqlite:
     needs: changes
@@ -316,6 +450,10 @@ jobs:
         lint,
         typecheck,
         test,
+        coverage,
+        build,
+        mask-corpus,
+        bench,
         spike-sqlite,
         spike-sqlite-native,
         spike-startup,
