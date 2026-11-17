@@ -1,0 +1,11 @@
+{
+  "name": "@relaybook/spike-startup",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Process startup and detached-child measurements. Not shipped.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  }
+}

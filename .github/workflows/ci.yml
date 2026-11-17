@@ -1,0 +1,334 @@
+name: ci
+
+# No workflow-level path filters: a skipped workflow leaves required checks
+# pending. Jobs decide what to run from the `changes` job instead, and
+# `all-passed` is the single required check.
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+      spikes: ${{ steps.diff.outputs.spikes }}
+      workflows: ${{ steps.diff.outputs.workflows }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: diff
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -uo pipefail
+          # Any doubt about what changed means everything changed. A broken
+          # filter must never skip checks.
+          everything() {
+            echo "Treating every path as changed: $1"
+            { echo code=true; echo spikes=true; echo workflows=true; } >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          case "$EVENT" in
+            pull_request) base="$PR_BASE" ;;
+            push) base="$PUSH_BEFORE" ;;
+            *) everything "event $EVENT" ;;
+          esac
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
+            everything "no base commit (new branch)"
+          fi
+          if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$base" || true
+          fi
+          git cat-file -e "$base^{commit}" 2>/dev/null || everything "base $base is not available"
+          files=$(git diff --name-only "$base" "$HEAD_SHA") || everything "git diff failed"
+          echo "Changed files:"
+          printf '%s\n' "$files"
+          code=false; spikes=false; workflows=false
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            case "$f" in
+              .github/*) workflows=true; code=true ;;
+              spikes/*) spikes=true; code=true ;;
+              docs/*|*.md|LICENSE|NOTICE) ;;
+              *) code=true ;;
+            esac
+          done <<< "$files"
+          { echo "code=$code"; echo "spikes=$spikes"; echo "workflows=$workflows"; } >> "$GITHUB_OUTPUT"
+
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: node scripts/check-tree.ts
+
+  zizmor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
+        with:
+          version: 1.32.0
+          advanced-security: false
+          annotations: true
+
+  # Runs on every event, so a docs-only change still gets a formatting check.
+  format:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run format:check
+
+  lint:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx eslint .
+
+  typecheck:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+
+  test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    # Branch pushes run a smaller matrix; pull requests and manual runs get all of it.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
+        node: ${{ fromJSON(github.event_name == 'push' && '["24"]' || '["24","26"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  spike-sqlite:
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.spikes == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: ['24', '26']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      # Full scale on manual runs; a smaller corpus when a push touches the spikes.
+      PASSAGES: ${{ github.event_name == 'workflow_dispatch' && '1000000' || '200000' }}
+      RESULT: sqlite-node-${{ matrix.os }}-node${{ matrix.node }}.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - shell: bash
+        run: node spikes/sqlite/bench.ts --passages "$PASSAGES" --out "$RESULT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ${{ env.RESULT }}
+          path: ${{ env.RESULT }}
+          if-no-files-found: warn
+          retention-days: 30
+
+  spike-sqlite-native:
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.spikes == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: ['24', '26']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      PASSAGES: ${{ github.event_name == 'workflow_dispatch' && '1000000' || '200000' }}
+      PREFIX: sqlite-native-${{ matrix.os }}-node${{ matrix.node }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            spikes/sqlite-native/package-lock.json
+      - run: npm ci
+      # The install outcome is part of the result, so record it before failing.
+      # --ignore-scripts: from a lockfile, npm ci runs node-gyp for better-sqlite3
+      # even though the package ships prebuilt binaries and sets "gypfile": false.
+      - name: install better-sqlite3
+        shell: bash
+        run: |
+          start=$(date +%s)
+          status=0
+          npm --prefix spikes/sqlite-native ci --ignore-scripts || status=$?
+          echo "{\"installExitCode\": $status, \"installSeconds\": $(( $(date +%s) - start ))}" > "$PREFIX-install.json"
+          cat "$PREFIX-install.json"
+          exit "$status"
+      - run: npm --prefix spikes/sqlite-native run typecheck
+      - shell: bash
+        run: node spikes/sqlite-native/probe.ts --out "$PREFIX-probes.json"
+      - shell: bash
+        working-directory: spikes/sqlite-native
+        run: node bench.ts --passages "$PASSAGES" --out "../../$PREFIX-bench.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ${{ env.PREFIX }}
+          path: ${{ env.PREFIX }}-*.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  spike-startup:
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.spikes == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: ['24', '26']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      RESULT: startup-${{ matrix.os }}-node${{ matrix.node }}.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - shell: bash
+        run: node spikes/startup/measure.ts --out "$RESULT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ${{ env.RESULT }}
+          path: ${{ env.RESULT }}
+          if-no-files-found: warn
+          retention-days: 30
+
+  all-passed:
+    if: always()
+    needs:
+      [
+        changes,
+        guard,
+        zizmor,
+        format,
+        lint,
+        typecheck,
+        test,
+        spike-sqlite,
+        spike-sqlite-native,
+        spike-startup,
+      ]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: node scripts/check-ci.ts jobs
+      - env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: node scripts/check-ci.ts results

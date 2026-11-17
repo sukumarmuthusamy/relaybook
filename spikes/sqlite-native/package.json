@@ -1,0 +1,22 @@
+{
+  "name": "@relaybook/spike-sqlite-native",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The sqlite probes run against better-sqlite3, for comparison. Not a workspace and not shipped.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node probe.ts",
+    "bench": "node bench.ts",
+    "typecheck": "node ../../node_modules/typescript/bin/tsc -p ."
+  },
+  "dependencies": {
+    "better-sqlite3": "13.0.3"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "9.6.0"
+  }
+}
