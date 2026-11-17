@@ -269,12 +269,14 @@ function toolEvents(
 
   if (name === 'Bash') {
     const cmd = str(input['command']) ?? '';
-    if (cmd !== '') {
-      // Claude Code records an exit code only when a command fails (VERIFIED.md).
-      const detail = result?.detail;
-      const exit = failed
-        ? (exitCodeOf(result.text) ?? (typeof detail === 'string' ? exitCodeOf(detail) : null))
-        : null;
+    // Claude Code records an exit code only when a command fails (VERIFIED.md).
+    const detail = result?.detail;
+    const exit = failed
+      ? (exitCodeOf(result.text) ?? (typeof detail === 'string' ? exitCodeOf(detail) : null))
+      : null;
+    // A failed call without an exit code never reported running, as when the permission
+    // check refused it: it stays a failed tool call, but isn't a command that ran.
+    if (cmd !== '' && !(failed && exit === null)) {
       out.push({
         ...base(),
         kind: 'command',
@@ -286,7 +288,12 @@ function toolEvents(
   }
 
   if (FILE_TOOLS.has(name) && result !== undefined && !failed && isObj(result.detail)) {
-    const filePath = str(result.detail['filePath']) ?? str(input['file_path']);
+    // NotebookEdit names the file notebook_path, in its input and its result (VERIFIED.md).
+    const filePath =
+      str(result.detail['filePath']) ??
+      str(input['file_path']) ??
+      str(result.detail['notebook_path']) ??
+      str(input['notebook_path']);
     if (filePath !== null && filePath !== '') {
       // A relative path is resolved against the session's folder, in that folder's flavor.
       out.push({

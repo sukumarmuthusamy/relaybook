@@ -10,7 +10,7 @@ npm run build
 node packages/cli/dist/bin.js --help
 ```
 
-The examples below use `relaybook` for `node packages/cli/dist/bin.js`. Their output comes from the test fixtures in `packages/adapters/fixtures/claude-code/`, two short synthetic sessions plus one marked off the record.
+The examples below use `relaybook` for `node packages/cli/dist/bin.js`. Their output comes from the test fixtures in `packages/adapters/fixtures/claude-code/`, three short synthetic sessions plus one marked off the record.
 
 ## Where data lives
 
@@ -30,13 +30,13 @@ Reads new transcript lines into the journal, masks them, and indexes them. It re
 
 ```
 $ relaybook sync
-claude-code: 3 files, 3 changed, 29 new events, 1 session kept off the record
+claude-code: 4 files, 4 changed, 52 new events, 1 session kept off the record
 codex: 0 files, 0 changed, 0 new events
-Done in 130 ms.
+Done in 101 ms.
 $ relaybook sync
-claude-code: 3 files, 0 changed, 0 new events
+claude-code: 4 files, 0 changed, 0 new events
 codex: 0 files, 0 changed, 0 new events
-Done in 24 ms.
+Done in 23 ms.
 ```
 
 Lines Relaybook couldn't parse, and record types it doesn't know, are counted in the summary rather than stopping the sync. A file it couldn't read is counted as an error and the other files still sync.
@@ -61,7 +61,12 @@ $ relaybook search calc --all
    edited calc.js; ran 3 commands; 1 failed
    …Create «calc».js that exports a function add(a, b). 2. Edit «calc».js so it…
    ref 4f749c05c76e251a00d1c0f55978803e
-2. 2026-11-17 07:01  claude-code  C:\work\demo  5959ae9d (subagent)
+2. 2026-11-17 22:33  claude-code  C:\work\demo  0f33c8fe
+   Work in this folder only. 1) Run: node --test and report the result. 2) calc.js has a bug in add(); fix it. 3) Create c…
+   edited calc.js, config.env, demo.ipynb; ran 2 commands, 2 tests; 2 failed
+   …2) «calc».js has a bug in add(); fix it. 3) Create config.env containing exactly…
+   ref eb3a329e411c14ff1fba246757885ab6
+3. 2026-11-17 07:01  claude-code  C:\work\demo  5959ae9d (subagent)
    List the files in the directory C:\work\demo (top level, include hidden entries like .git). Do not modify anything. Rep…
    ran 1 command
    …Reply with just the list of names. $ ls -A "C:/work/demo" .git «calc».js
@@ -90,10 +95,10 @@ What's stored, the last sync and the errors logged in the last day.
 
 ```
 $ relaybook status
-Journal: 2 sessions, 0.0 MB
-Index: 2 sessions (claude-code 2), 2 passages, 29 events, 1 file
-Last sync: 2026-11-17 10:52
-Newest record: 2026-11-17 07:01
+Journal: 3 sessions, 0.0 MB
+Index: 3 sessions (claude-code 3), 3 passages, 52 events, 3 files
+Last sync: 2026-11-17 23:34
+Newest record: 2026-11-17 22:34
 Errors in the last day: none
 ```
 
@@ -109,9 +114,9 @@ FAIL node: Node 24.14.0 is older than 24.15.0.
      Fix: Install Node 24.15.0 or later.
 ok   sqlite: SQLite 3.51.2 with FTS5 (node:sqlite DatabaseSync)
 ok   lock: No writer is running.
-ok   journal: 2 session file(s), all readable.
-ok   cursors: 3 source file(s) tracked.
-ok   index: Schema 3, 2 session(s), level with the journal.
+ok   journal: 3 session file(s), all readable.
+ok   cursors: 4 source file(s) tracked.
+ok   index: Schema 3, 3 session(s), level with the journal.
 ```
 
 That run was on a machine with an old Node, which is why the first check fails. The permissions line, left out here, warned that other accounts could open the data folder, because the example used a temp folder. On Linux and macOS the check looks for group or other permission bits. On Windows it reads the folder's access list and flags any account other than you, SYSTEM and Administrators.
@@ -122,7 +127,7 @@ Deletes the index and builds it again from the journal. The journal is the recor
 
 ```
 $ relaybook rebuild
-Rebuilt the index from the journal: 29 events in 112 ms.
+Rebuilt the index from the journal: 52 events in 48 ms.
 ```
 
 ## mcp

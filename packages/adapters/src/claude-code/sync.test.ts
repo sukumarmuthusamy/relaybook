@@ -37,6 +37,7 @@ const QUERIES = ['calc', 'add function', 'files directory', 'exit code', 'ok', '
 const FIXTURE = path.join(import.meta.dirname, '../../fixtures/claude-code/2.1.318');
 const MAIN = '5959ae9d-0375-4871-b06c-8bbf10932000';
 const OFF = '634901df-8406-4611-aacd-4d31a42d0c71';
+const NOTEBOOK = '0f33c8fe-bca8-48cc-b147-cc71d02040a5';
 const AGENT = `${MAIN}.agent-ad0f6642fa790c23d`;
 const PROJECT_DIR = path.join('projects', 'C--work-demo');
 
@@ -73,8 +74,8 @@ describe('syncing the fixtures', () => {
 
   it('reads every file and drops the off-record session', () => {
     expect(first.tools['claude-code']).toMatchObject({
-      files: 3,
-      changed: 3,
+      files: 4,
+      changed: 4,
       dropped: 1,
       bad: 0,
       unknown: 0,
@@ -83,7 +84,7 @@ describe('syncing the fixtures', () => {
     });
     expect(new Tombstones(s.home.tombstones).has('claude-code', OFF)).toBe(true);
     const sessions = listJournal(s.home.journal).map((j) => path.basename(j.file, '.jsonl'));
-    expect(sessions.sort()).toEqual([MAIN, AGENT].sort());
+    expect(sessions.sort()).toEqual([NOTEBOOK, MAIN, AGENT].sort());
   });
 
   it('masks the planted key everywhere', () => {

@@ -75,10 +75,10 @@ describe('relaybook, in process', () => {
     const r = await run(['sync', '--json']);
     expect(r.code).toBe(EXIT.ok);
     expect(json(r)).toMatchObject({
-      tools: { 'claude-code': { files: 3, events: 29, dropped: 1, errors: 0 } },
+      tools: { 'claude-code': { files: 4, events: 52, dropped: 1, errors: 0 } },
     });
     const text = await run(['sync']);
-    expect(text.out).toMatch(/^claude-code: 3 files, 0 changed, 0 new events/);
+    expect(text.out).toMatch(/^claude-code: 4 files, 0 changed, 0 new events/);
   });
 
   it('searches this project by default, and every project with --all', async () => {
@@ -100,19 +100,19 @@ describe('relaybook, in process', () => {
   it('filters by tool, since and asof', async () => {
     const hits = async (...a: string[]): Promise<number> =>
       (json(await run(['search', 'calc', '--all', '--json', ...a]))['hits'] as unknown[]).length;
-    expect(await hits('--tool', 'claude-code')).toBe(2);
+    expect(await hits('--tool', 'claude-code')).toBe(3);
     expect(await hits('--tool', 'codex')).toBe(0);
-    expect(await hits('--since', '2d')).toBe(2);
+    expect(await hits('--since', '2d')).toBe(3);
     expect(await hits('--since', '2026-11-18')).toBe(0);
     expect(await hits('--asof', '2026-11-16')).toBe(0);
-    expect(await hits('--asof', '2026-11-17')).toBe(2);
+    expect(await hits('--asof', '2026-11-17')).toBe(3);
   });
 
   it('shows status and rebuilds', async () => {
     const s = json(await run(['status', '--json']));
-    expect(s).toMatchObject({ journal: { sessions: 2 }, index: { sessions: 2 }, errorsLastDay: 0 });
+    expect(s).toMatchObject({ journal: { sessions: 3 }, index: { sessions: 3 }, errorsLastDay: 0 });
     const r = await run(['rebuild']);
-    expect(r.out).toMatch(/^Rebuilt the index from the journal: 29 events in \d+ ms\.\n$/);
+    expect(r.out).toMatch(/^Rebuilt the index from the journal: 52 events in \d+ ms\.\n$/);
   });
 
   it('reads no tool folder outside the test folder', () => {

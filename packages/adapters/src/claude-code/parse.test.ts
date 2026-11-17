@@ -81,6 +81,34 @@ const result = (id: string, content: string, isError = false): unknown => ({
 const kinds = (events: readonly RelayEvent[]): string[] => events.map((e) => e.kind);
 const strip = (events: readonly RelayEvent[]): unknown[] => events.map((e) => ({ ...e, id: '' }));
 
+describe('the notebook session', () => {
+  const session = '0f33c8fe-bca8-48cc-b147-cc71d02040a5';
+  const r = parseLines(linesOf(path.join(PROJECT, `${session}.jsonl`)), ctx({ session }));
+
+  it('records a notebook edit by its notebook_path', () => {
+    const edits = r.events.flatMap((e) => (e.kind === 'file.edit' ? [[e.path, e.op]] : []));
+    expect(edits).toEqual([
+      ['C:\\work\\demo\\calc.js', 'edit'],
+      ['C:\\work\\demo\\config.env', 'create'],
+      ['C:\\work\\demo\\demo.ipynb', 'edit'],
+    ]);
+  });
+
+  it('records no command for a call the permission check refused', () => {
+    const calls = r.events.flatMap((e) =>
+      e.kind === 'tool.call' && e.name === 'Bash' ? [e.summary] : [],
+    );
+    expect(calls).toHaveLength(3);
+    expect(calls[0]).toMatch(/\(failed\)$/);
+    const commands = r.events.flatMap((e) => (e.kind === 'command' ? [[e.exit, e.isTest]] : []));
+    // The refused call never ran; the two that did are a failing and a passing test run.
+    expect(commands).toEqual([
+      [1, true],
+      [null, true],
+    ]);
+  });
+});
+
 describe('the fixture session', () => {
   const main = parseLines(linesOf(path.join(PROJECT, `${MAIN}.jsonl`)), ctx());
 
@@ -313,6 +341,11 @@ describe('discovery', () => {
   it('finds sessions and subagents, sorted, and nothing else', () => {
     const files = discoverTranscripts(FIXTURE_ROOT);
     expect(files.map((f) => [path.relative(FIXTURE_ROOT, f.path), f.session, f.parent])).toEqual([
+      [
+        path.join('projects', 'C--work-demo', '0f33c8fe-bca8-48cc-b147-cc71d02040a5.jsonl'),
+        '0f33c8fe-bca8-48cc-b147-cc71d02040a5',
+        null,
+      ],
       [path.join('projects', 'C--work-demo', `${MAIN}.jsonl`), MAIN, null],
       [
         path.join('projects', 'C--work-demo', MAIN, 'subagents', `agent-${AGENT}.jsonl`),
