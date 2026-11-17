@@ -35,12 +35,27 @@ export function sessionKey(tool: Tool, session: string): string {
 
 const KEY = /^[0-9a-f]{64}$/;
 
+/**
+ * What forgetting needs from the index: the sessions a session started, and a way to
+ * drop a session's rows. With it, the cascade doesn't scan the journal.
+ */
+export interface SessionIndex {
+  children(tool: Tool, parent: string): string[];
+  removeSession(tool: Tool, session: string): void;
+}
+
 export class Tombstones {
   private readonly file: string;
   private readonly keys = new Set<string>();
+  private readonly index: SessionIndex | null;
 
-  constructor(file: string) {
+  /**
+   * With an index, the index must hold the whole journal (the sync catches it up
+   * first), because children are looked up there.
+   */
+  constructor(file: string, index: SessionIndex | null = null) {
     this.file = file;
+    this.index = index;
     let text = '';
     try {
       text = readFileSync(file, 'utf8');
@@ -74,8 +89,9 @@ export class Tombstones {
   }
 
   /**
-   * Records the session, deletes its journal file, and does the same for every session
-   * it started, as far as the journal knows them. The caller holds the writer lock.
+   * Records the session, deletes its journal file and index rows, and does the same for
+   * every session it started, as far as the index (or else the journal) knows them. The
+   * caller holds the writer lock.
    */
   forget(journalDir: string, tool: Tool, session: string, now: number = Date.now()): void {
     const seen = new Set<string>();
@@ -84,8 +100,11 @@ export class Tombstones {
       if (seen.has(s)) continue;
       seen.add(s);
       this.record(tool, s, now);
+      const children =
+        this.index === null ? childSessions(journalDir, tool, s) : this.index.children(tool, s);
+      this.index?.removeSession(tool, s);
       deleteSession(journalDir, tool, s);
-      queue.push(...childSessions(journalDir, tool, s));
+      queue.push(...children);
     }
   }
 
@@ -105,6 +124,7 @@ export class Tombstones {
   ): boolean {
     if (this.has(tool, session)) {
       // Forgotten already, children included: only a stray file can be left.
+      this.index?.removeSession(tool, session);
       deleteSession(journalDir, tool, session);
       return false;
     }

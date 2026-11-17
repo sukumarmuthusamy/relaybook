@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { eventId, type MaskedEvent } from './events.ts';
 import { appendEvents, journalFile } from './journal.ts';
 import { isOffRecord, sessionKey, Tombstones } from './offrecord.ts';
+import { Store } from './store/store.ts';
 
 let dir: string;
 beforeEach(() => {
@@ -187,5 +188,46 @@ describe('sessions started by a forgotten session', () => {
     expect(t.admit(journal(), 'claude-code', 'p.agent-1', 'p', child)).toBe(false);
     expect(exists('p')).toBe(true);
     expect(t.has('claude-code', 'p')).toBe(false);
+  });
+
+  it('cascades through the index and removes the index rows', () => {
+    write('p', null);
+    write('p.agent-1', 'p');
+    write('p.agent-1.agent-2', 'p.agent-1');
+    write('other', null);
+    const store = Store.open(path.join(dir, 'index.db'));
+    store.catchUp(journal());
+    const t = new Tombstones(file(), store);
+    t.forget(journal(), 'claude-code', 'p', 1);
+    for (const s of ['p', 'p.agent-1', 'p.agent-1.agent-2']) {
+      expect(exists(s), s).toBe(false);
+      expect(store.hasSession('claude-code', s), s).toBe(false);
+    }
+    expect(store.hasSession('claude-code', 'other')).toBe(true);
+    // A stray file of a forgotten session leaves the index on the next admit too.
+    write('p', null);
+    store.indexSessionJournal(journal(), 'claude-code', 'p');
+    expect(t.admit(journal(), 'claude-code', 'p', null, [prompt('p', 'x')])).toBe(false);
+    expect(store.hasSession('claude-code', 'p')).toBe(false);
+    store.close();
+  });
+
+  it('takes children from the index, not the journal, when it has one', () => {
+    write('p', null);
+    const asked: string[] = [];
+    const removed: string[] = [];
+    const index = {
+      children: (_tool: string, parent: string): string[] => {
+        asked.push(parent);
+        return parent === 'p' ? ['known-only-to-the-index'] : [];
+      },
+      removeSession: (_tool: string, session: string): void => {
+        removed.push(session);
+      },
+    };
+    new Tombstones(file(), index).forget(journal(), 'claude-code', 'p', 1);
+    expect(asked).toEqual(['p', 'known-only-to-the-index']);
+    expect(removed).toEqual(['p', 'known-only-to-the-index']);
+    expect(exists('p')).toBe(false);
   });
 });
