@@ -61,3 +61,16 @@ Several of these hold account identifiers, local configuration, or duplicates of
 - **Compaction:** the shape of compaction and summary records.
 - **Live appends:** that a transcript is appended while the session runs. It's very likely, but the adapter doesn't rely on it: it never reads past the last complete line.
 - **Other platforms:** macOS and Linux transcripts, and versions other than 2.1.318.
+
+## Choices the parser makes
+
+These follow from the format above. They aren't Claude Code facts.
+
+- **Session ids:** a main transcript's session is its file name. A subagent's is `<parent>.agent-<agentId>`, because subagent records carry the parent's `sessionId`.
+- **Session start:** written once, from the first `user` or `assistant` record of a file read from its start. The model comes from the first assistant record in the same read, and is null if there isn't one.
+- **Tool calls:** a `tool_use` becomes its events when its `tool_result` is in the same read, so the outcome is known. If the result isn't written yet, the sync reads the file again from that line next time. It stops waiting when a later prompt shows the session moved on, or when the file has been quiet for 10 minutes.
+- **Failures:** a `tool_result` with `is_error: true` adds ` (failed)` to the call's summary. A failed Bash call's `command` gets the exit code from `Exit code <n>`. A successful one keeps `exit: null`, because there's no field for it.
+- **Edits:** Write, Edit, MultiEdit and NotebookEdit give a `file.edit` only when the call succeeded. A relative path is resolved against the record's `cwd`.
+- **Usage:** every record of one message repeats its `usage`, so it's counted once per `message.id`. `inputTokens` is `input_tokens` plus both cache token counts, which is the context the model read. `outputTokens` is `output_tokens`.
+- **Not stored:** thinking blocks, tool results and tool output, the subagent hand-back text (a tool result), and images.
+- **Limits:** a prompt or reply is cut at 200,000 characters, a command at 2,000, and a summary at 200.

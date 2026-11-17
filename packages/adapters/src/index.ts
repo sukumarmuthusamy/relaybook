@@ -1,2 +1,2 @@
-// Tool adapters. The Claude Code adapter lands here; see claude-code/VERIFIED.md.
-export {};
+// Tool adapters. Each one's verified format is in its VERIFIED.md.
+export * from './claude-code/index.ts';
