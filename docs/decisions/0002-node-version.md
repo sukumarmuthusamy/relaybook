@@ -17,7 +17,7 @@ Release lines as of 2026-11-16, from the Node.js release schedule (`nodejs/Relea
 
 We use these runtime features, all checked on Node 24.14.0 on Windows:
 
-- `node:sqlite` (`DatabaseSync`), including FTS5, WAL and read-only opens. It's experimental on 24 and prints an `ExperimentalWarning` to stderr. See ADR 0001.
+- `node:sqlite` (`DatabaseSync`), including FTS5, WAL and read-only opens. It's a release candidate from 24.15.0. Earlier 24.x releases mark it experimental and print an `ExperimentalWarning` to stderr. See ADR 0001.
 - Running `.ts` files directly with type stripping, for spikes and repository scripts that need no build step.
 - `import.meta.main`, so a module can be both imported by tests and run as a script.
 - `zlib.zstdDecompressSync`, which Codex's compressed session files need.
@@ -32,7 +32,7 @@ The minimum supported version is Node.js 24. `engines` says `>=24` in every pack
 
 - No polyfills or fallbacks for Node 22 and older.
 - 24 is already in maintenance, so new runtime features land in 26 first. We don't use anything that's 26-only while 24 is the minimum.
-- `node:sqlite` is experimental on 24. Its API could change within the 24 line, so the driver sits behind a small interface.
+- `node:sqlite` is a release candidate on 24.15.0 and later, and experimental before that. Its API could still change within the 24 line, so the driver sits behind a small interface.
 - The exact minimum 24.x minor isn't verified yet. Local work used 24.14.0, and CI uses the latest 24.x. Before the first release we pin `engines` to the oldest 24.x minor that CI has actually run, or test against one.
 
 ## Revisit when

@@ -1,42 +1,42 @@
 # 0001. SQLite driver for the search index
 
-- Status: provisional. Windows evidence only. It becomes final once the same scripts have run on Linux and macOS with Node 24 and 26.
+- Status: accepted. The evidence covers Windows, Linux and macOS on Node 24 and 26.
 - Date: 2026-11-16
 
 ## Context
 
 The search index is a SQLite database with FTS5, rebuilt from the journal when needed. Readers also open other tools' SQLite stores read-only while those tools are running. There are two candidate drivers:
 
-- `node:sqlite`, built into Node. It's experimental on Node 24 (see ADR 0002) and prints an `ExperimentalWarning` to stderr the first time it loads.
+- `node:sqlite`, built into Node. Its stability is "1.2 - Release candidate" from Node 24.15.0 and 25.7.0. Before that it was experimental and printed an `ExperimentalWarning` to stderr the first time it loaded.
 - `better-sqlite3`, a native module with prebuilt binaries.
 
-Both were tested with the same code. `spikes/sqlite/probes.ts` holds the feature probes, `spikes/sqlite/bench.ts` the scale benchmark, and `spikes/sqlite-native/` runs both against `better-sqlite3`.
-
-**Machine:** Windows 11 Pro x64, Intel Core i7-6820HQ (4 cores), 16 GB RAM, SATA SSD, Node 24.14.0. The machine wasn't idle during the runs, so treat small differences as noise.
+Both were tested with the same code. `spikes/sqlite/probes.ts` holds the feature probes, `spikes/sqlite/bench.ts` the scale benchmark, and `spikes/sqlite-native/` runs both against `better-sqlite3`. CI runs all of it on `ubuntu-latest`, `windows-latest` and `macos-latest` with Node 24 and 26.
 
 ### Features (probes)
 
-All 12 probes pass on both drivers:
+All 12 probes pass on both drivers, on every OS and Node version in CI and on the Windows machine below:
 
 - FTS5 with `unicode61 remove_diacritics 2`, and FTS5 `trigram`
 - `bm25()` with column weights
 - external-content FTS5 kept in sync by triggers, including `rebuild` and `integrity-check`
 - `snippet()` and `highlight()`
 - transactions, savepoints and rollback
-- `user_version` migrations
+- `user_version` migrations, including a failed migration rolling back
 - JSON functions
 - WAL on a file database
 - a writer process and a reader process at the same time with `busy_timeout`
 - a read-only open of a WAL database that another live process holds, plus reading a copy of the db, `-wal` and `-shm` files
 - on Windows, renaming or deleting an open database fails with `EBUSY` or `EPERM`, which the probe asserts
 
-The fast probes take about 0.6 s in `npm test`. The two cross-process probes account for most of it.
+The fast probes take 0.1 to 0.7 s in `npm test`, depending on the runner. The two cross-process probes account for most of it.
 
-|                           | node:sqlite           | better-sqlite3 13.0.3                                                                                                                  |
-| ------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| SQLite version            | 3.51.2                | 3.53.4                                                                                                                                 |
-| Compile options both need | FTS5, JSON (built in) | FTS5, JSON (built in)                                                                                                                  |
-| Install                   | none                  | Prebuilt Node-API binaries for win32, linux, linuxmusl and darwin (x64 and arm64) ship inside the package. See the install note below. |
+|                           | node:sqlite                                                                     | better-sqlite3 13.0.3                                                                                                                  |
+| ------------------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| SQLite version            | 3.51.2 (Node 24.14.0), 3.53.4 (24.22.2), 3.54.1 (24.22.3 on macOS, and 26.13.1) | 3.53.4                                                                                                                                 |
+| Compile options both need | FTS5, JSON (built in)                                                           | FTS5, JSON (built in)                                                                                                                  |
+| Install                   | none                                                                            | Prebuilt Node-API binaries for win32, linux, linuxmusl and darwin (x64 and arm64) ship inside the package. See the install note below. |
+
+The SQLite inside `node:sqlite` follows the Node patch release. In CI, `setup-node` resolved Node 24.22.3 on macOS and 24.22.2 on Linux and Windows, which is why the Node 24 cells don't all run the same SQLite.
 
 **Install note (npm 11.9.0, Windows, no C++ toolchain installed):**
 
@@ -44,11 +44,32 @@ The fast probes take about 0.6 s in `npm test`. The two cross-process probes acc
 - `npm ci` from the committed lockfile ran `node-gyp rebuild` for better-sqlite3 and failed, because it couldn't find Visual Studio. That happened even though the package sets `"gypfile": false` and has no install script.
 - `npm ci --ignore-scripts` finished in 5 s, used the prebuilt binary, and passed every probe.
 
-The spike scripts and CI use `--ignore-scripts`. An end user's install of a package that depends on better-sqlite3 can't be told to do that.
+The spike scripts and CI use `--ignore-scripts`. With it, the install took 1 to 2 s on every CI runner. An end user's install of a package that depends on better-sqlite3 can't be told to do that.
 
-### Scale (`bench.ts`, two runs each, seeds 1 and 2)
+### Scale (`bench.ts`)
 
-The corpus is synthetic text: 1,000,000 passages of 20 to 59 words from a skewed 20,000-word vocabulary. There are 200 queries per run: a third single terms, a third two-term AND, a third three-letter prefixes. Each query returns the top 20 by `bm25()` with a `snippet()`. "Insert" covers the first 100,000 rows in transactions of 1,000 and includes generating the text in JavaScript. "Build" covers every passage plus the finishing steps: FTS5 `optimize` and `wal_checkpoint(TRUNCATE)`. "Finalize" is those two steps on their own.
+The corpus is synthetic text: 1,000,000 passages of 20 to 59 words from a skewed 20,000-word vocabulary. There are 200 queries per run: a third single terms, a third two-term AND, a third three-letter prefixes. Each query returns the top 20 by `bm25()` with a `snippet()`. "Insert" covers the first 100,000 rows in transactions of 1,000 and includes generating the text in JavaScript. "Build" covers every passage plus the finishing steps: FTS5 `optimize` and `wal_checkpoint(TRUNCATE)`. "Finalize" is those two steps on their own. Module import is the p50 of 20 runs after one warm-up.
+
+**CI runners, one run per cell.** GitHub-hosted runners: macOS is arm64, Linux and Windows are x64. The database is 464 MiB on every runner.
+
+| Runner     | Driver         | SQLite | Import p50 | Insert, rows/s | Build   | Finalize | Query p50 | Query p95 | Query max |
+| ---------- | -------------- | ------ | ---------- | -------------- | ------- | -------- | --------- | --------- | --------- |
+| macOS 24   | node:sqlite    | 3.54.1 | 2.1 ms     | 24,883         | 46.1 s  | 2.4 s    | 4.1 ms    | 46.4 ms   | 462 ms    |
+| macOS 24   | better-sqlite3 | 3.53.4 | 6.4 ms     | 23,607         | 43.0 s  | 2.1 s    | 2.0 ms    | 27.1 ms   | 313 ms    |
+| macOS 26   | node:sqlite    | 3.54.1 | 2.1 ms     | 25,976         | 40.7 s  | 1.8 s    | 2.7 ms    | 32.6 ms   | 329 ms    |
+| macOS 26   | better-sqlite3 | 3.53.4 | 5.3 ms     | 27,212         | 43.9 s  | 2.0 s    | 2.0 ms    | 29.2 ms   | 318 ms    |
+| Ubuntu 24  | node:sqlite    | 3.53.4 | 3.0 ms     | 16,949         | 76.1 s  | 4.9 s    | 4.4 ms    | 42.6 ms   | 401 ms    |
+| Ubuntu 24  | better-sqlite3 | 3.53.4 | 8.4 ms     | 13,910         | 66.2 s  | 4.2 s    | 2.5 ms    | 38.8 ms   | 399 ms    |
+| Ubuntu 26  | node:sqlite    | 3.54.1 | 2.7 ms     | 14,542         | 71.8 s  | 4.2 s    | 4.8 ms    | 42.4 ms   | 395 ms    |
+| Ubuntu 26  | better-sqlite3 | 3.53.4 | 8.1 ms     | 16,849         | 75.4 s  | 4.1 s    | 2.7 ms    | 41.1 ms   | 390 ms    |
+| Windows 24 | node:sqlite    | 3.53.4 | 3.6 ms     | 5,677          | 220.5 s | 19.0 s   | 10.2 ms   | 68.5 ms   | 630 ms    |
+| Windows 24 | better-sqlite3 | 3.53.4 | 20.2 ms    | 5,520          | 248.9 s | 23.1 s   | 4.4 ms    | 59.8 ms   | 594 ms    |
+| Windows 26 | node:sqlite    | 3.54.1 | 2.3 ms     | 6,025          | 218.3 s | 21.1 s   | 8.7 ms    | 50.2 ms   | 451 ms    |
+| Windows 26 | better-sqlite3 | 3.53.4 | 13.6 ms    | 5,344          | 233.0 s | 21.8 s   | 4.3 ms    | 53.2 ms   | 548 ms    |
+
+Shared runners have noisy neighbours and this is one run per cell, so a difference of 10 or 20 percent between two cells may not repeat.
+
+**One Windows machine, two runs each (seeds 1 and 2).** Windows 11 Pro x64, Intel Core i7-6820HQ (4 cores), 16 GB RAM, SATA SSD, Node 24.14.0 with SQLite 3.51.2. The machine wasn't idle during the runs.
 
 |                    | node:sqlite seed 1 | node:sqlite seed 2 | better-sqlite3 seed 1 | better-sqlite3 seed 2 |
 | ------------------ | ------------------ | ------------------ | --------------------- | --------------------- |
@@ -61,40 +82,43 @@ The corpus is synthetic text: 1,000,000 passages of 20 to 59 words from a skewed
 | Query max          | 614 ms             | 640 ms             | 576 ms                | 570 ms                |
 | Database size      | 464 MiB            | 466 MiB            | 464 MiB               | 466 MiB               |
 
-Module import is the p50 of 20 runs after one warm-up.
-
-These runs replace an earlier pair whose build time stopped before the finishing steps. The earlier runs also had a busier machine, so every figure there was somewhat slower, but they showed the same gap between the drivers.
-
 Raw JSON is written to `bench/results/local/`, which is git-ignored. CI uploads the same JSON as artifacts.
+
+### What the numbers show
+
+On this machine, `node:sqlite` queries are about 5 times slower at p50 than `better-sqlite3`. On the CI runners the gap is 1.3 to 2.3 times at p50, and at p95 the two drivers are within 15 percent of each other everywhere except macOS 24 (46.4 ms against 27.1 ms). The local machine is the only place `node:sqlite` runs SQLite 3.51.2, so the older SQLite probably accounts for most of the local gap. We haven't confirmed that with a controlled run on one machine.
+
+Some gap remains when the SQLite version is held equal. On Ubuntu with Node 24 both drivers run 3.53.4, and `node:sqlite` is at 4.4 ms p50 against 2.5 ms. That points at the binding or how rows come back to JavaScript, not the query engine. The p95 there is close (42.6 ms against 38.8 ms).
+
+Windows is the slow platform for both drivers: builds take 5 to 6 times as long as on macOS, and query p50 and p95 are higher than on any other runner. The one cell over a 60 ms p95 target is `node:sqlite` on Windows with Node 24, at 68.5 ms. `better-sqlite3` on the same runner is just under, at 59.8 ms.
 
 ### The stderr warning
 
-`node:sqlite` writes the `ExperimentalWarning` to stderr only; stdout stays clean. A listener alone doesn't stop the warning, because Node's default printer is already registered at startup. Turning it off takes `--disable-warning=ExperimentalWarning` (also through `NODE_OPTIONS`) or removing the default `warning` listeners before the first import. We don't suppress it unless a real MCP client or hook host is shown to mishandle stderr.
+On Node 24.14.0, `node:sqlite` writes an `ExperimentalWarning` to stderr the first time it loads. stdout stays clean. A listener alone doesn't stop the warning, because Node's default printer is already registered at startup. Turning it off takes `--disable-warning=ExperimentalWarning` (also through `NODE_OPTIONS`) or removing the default `warning` listeners before the first import.
+
+The CI logs for Node 24.22.2, 24.22.3 and 26.13.1 contain no warning of any kind from the test, probe or benchmark jobs. That matches the stability change to release candidate in Node 24.15.0 and 25.7.0. Releases before 24.15.0 still print it.
 
 ## Decision
 
-Provisionally, **`node:sqlite`**, behind the small driver interface in `spikes/sqlite/driver.ts`. That interface becomes the store's internal seam in Phase 1.
+**`node:sqlite`**, behind the small driver interface in `spikes/sqlite/driver.ts`. That interface becomes the store's internal seam in Phase 1.
 
-- **Features:** it passes every probe, which is the bar the decision rule sets.
+- **Features:** it passes every probe on every OS and Node version tested, which is the bar the decision rule sets.
 - **No native module:** nothing to compile and no install script. The install note above shows the native path failing on a machine without a C++ toolchain, depending on how npm is invoked.
-- **Startup:** importing it costs about 5 to 7 ms against about 38 ms for `better-sqlite3`. That matters for hooks, which start a fresh process every time.
+- **Startup:** importing it costs 2 to 4 ms on the CI runners against 5 to 20 ms for `better-sqlite3`, and 5 to 7 ms against 38 ms on the local machine. That matters for hooks, which start a fresh process every time.
+- **Query speed:** with a current SQLite, the p50 gap is under 2.5 times and the p95 gap is under 15 percent on five of six runners. At 3 to 10 ms p50 on a million passages, the median isn't the concern. p95 on Windows is, and that's below.
 
 ## Consequences
 
-- **Query latency at 1M passages is about 5 times worse at p50** than `better-sqlite3` in this test (22 to 24 ms against 5 ms), and worse at p95 (103 to 105 ms against 59 to 76 ms). That p95 is well over a 60 ms search target, and `better-sqlite3` only meets it on one of the two runs. We don't know the cause yet. Candidates:
-  - the older bundled SQLite (3.51.2 against 3.53.4)
-  - page cache and memory-map settings (`cache_size`, `mmap_size`), left at their defaults here
-  - the binding
-
-  The Node 26 cells in CI carry a newer bundled SQLite, and a run with tuned pragmas should separate these. Phase 1 has to measure its own search budget on a realistic store before this decision is final.
-
-- **Experimental API:** `node:sqlite` is experimental on Node 24, so its API could change in a minor release. The driver interface keeps the rest of the code away from it.
-- **Users see one stderr line** the first time a process loads it, unless the warning is turned off.
+- **p95 on Windows with Node 24 is over a 60 ms target** (68.5 ms, one run). Phase 1 has to measure its own search budget on a realistic store, on Windows, before that target is treated as met or missed. Page cache and memory-map settings (`cache_size`, `mmap_size`) are still at their defaults and are the first thing to try.
+- **The SQLite version depends on the user's Node patch release.** Someone on an early Node 24 release gets SQLite 3.51.2 and the slower queries measured locally. The minimum Node version in ADR 0002 may need to move to a later 24.x if the Phase 1 budget isn't met on 24.14.
+- **Release candidate, not stable:** the API can still change in a minor release. The driver interface keeps the rest of the code away from it.
+- **`DatabaseSync` is renamed on Node 26.** The Node 26 docs document the class as `Database` and list `DatabaseSync` as a deprecated alias (DEP0210). The spikes use `DatabaseSync`, and CI showed no deprecation warning on 26.13.1. The driver has to pick whichever name the running Node provides before Phase 1 ships.
+- **Users on Node 24.14 or earlier see one stderr line** the first time a process loads it, unless the warning is turned off.
 - **`better-sqlite3` stays usable** through the same interface. Switching back is a driver change, not a store rewrite.
 
 ## Revisit when
 
-- The 0b CI matrix shows a probe failing on any OS and Node cell.
+- A probe fails on any OS and Node version in CI.
 - The Phase 1 search budget, measured on a realistic generated store, isn't met by `node:sqlite` but is met by `better-sqlite3`.
-- An MCP client or hook host breaks on the stderr warning.
-- `node:sqlite` changes its API or is removed.
+- An MCP client or hook host breaks on the stderr warning on older Node 24 releases.
+- `node:sqlite` changes its API, deprecates `DatabaseSync` at runtime, or is removed.

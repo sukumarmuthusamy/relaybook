@@ -3,9 +3,13 @@ name: ci
 # No workflow-level path filters: a skipped workflow leaves required checks
 # pending. Jobs decide what to run from the `changes` job instead, and
 # `all-passed` is the single required check.
+#
+# Pushes run CI on `main` only. Other branches get CI from their pull request.
+# A first push of a new branch has no base to diff against, so it would run
+# every job, the full spike matrix included, even for a docs-only change.
 on:
   push:
-    branches: ['**']
+    branches: [main]
   pull_request:
     branches: [main]
   merge_group:
