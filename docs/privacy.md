@@ -1,0 +1,62 @@
+# Privacy
+
+Relaybook reads your coding tools' session transcripts, so it handles whatever you and the model typed: code, paths, commands and sometimes secrets. This page says what it keeps, where it keeps it, how secrets are masked, and what that doesn't protect against.
+
+Nothing leaves your machine. Relaybook makes no network requests and sends no telemetry. The MCP server answers only the tool that started it, over stdin and stdout.
+
+## What's stored
+
+Everything lives in one data folder, `RELAYBOOK_HOME` or `~/.relaybook`:
+
+| Path                             | What it holds                                                                         |
+| -------------------------------- | ------------------------------------------------------------------------------------- |
+| `journal/<tool>/<session>.jsonl` | The record: one masked event per line.                                                |
+| `index.db`                       | A SQLite index of the journal, for search. It can be deleted and rebuilt at any time. |
+| `cursors.json`                   | How far each transcript has been read. Transcript paths are stored as hashes.         |
+| `tombstones.jsonl`               | Hashes of sessions kept off the record, so a later sync doesn't bring them back.      |
+| `logs/relaybook.log`             | Event codes and counts, masked. No transcript text.                                   |
+| `config.json`                    | Your settings, if you made any.                                                       |
+
+The journal keeps these events from each session: its start (working folder, model, branch), your prompts, the model's replies, tool calls, file edits, shell commands and token counts.
+
+**Tool output is never stored.** A tool call is kept as a one-line summary, at most 200 characters, such as `edit src/parser.ts` or `npm test (failed)`. A command keeps its text, at most 2,000 characters, and its exit code when the tool records one. The output a command printed, the contents of a file that was read, and what a web fetch returned are all left out.
+
+On Linux and macOS the folder and its files are created readable by you only (mode 700 and 600). On Windows they inherit the access list of the folder they're in. `relaybook doctor` checks both and says when another account can read the data folder.
+
+## Masking
+
+Every text field, paths included, is masked before it's written anywhere Relaybook manages: the journal, the index, the log. A session whose id itself looks like a secret is dropped rather than stored. A secret is replaced by `[masked:<rule>]`, for example `[masked:github-token]`. The replacement depends only on the rule, so it gives away neither the value nor its length.
+
+There are three passes:
+
+1. **Known shapes.** 41 rules for provider keys and tokens (AWS, Google Cloud, Azure, GitHub, GitLab, Anthropic, OpenAI, Hugging Face, Stripe, Slack, Twilio, SendGrid, npm, PyPI), JWTs, private key blocks, `Authorization` and bearer headers, passwords in URLs and command lines (`curl -u`, `docker login -p`, `mysql -p`), secret-looking flags and assignments (`--token x`, `API_KEY=x`, `password: "x"`) and PowerShell secure strings.
+2. **Entropy.** A value of 20 or more characters next to a secret-looking key name is masked when it looks random: at least 3.5 bits of entropy per character, or 4.2 with mixed case when it has no digits.
+3. **Your rules.** `config.json` can add patterns under `mask.rules` and exempt exact strings under `mask.allow`. Relaybook refuses a pattern that could take exponential time: unbounded repeats, a repeated group that repeats inside, a repeated group with alternatives, and back-references.
+
+The rules are tested on a generated corpus of secrets in realistic surroundings, and of look-alikes that must be left alone: version strings, hashes, UUIDs, base64 that isn't a key, and so on. On the current rules it catches 399 of 399 secrets and changes 0 of 408 look-alikes. CI prints these numbers on every run. Fifty more seeds must also catch everything and change at most 1% of look-alikes. Each rule also has to scan 1 MB of hostile input in under 100 ms.
+
+A test syncs planted secrets into a real data folder, then scans every file under it, the SQLite index included, for any 8-character piece of any of them.
+
+### What masking misses
+
+Masking works on shapes. A secret with no recognisable shape, typed into a sentence ("the password is hunter2 for staging"), isn't masked. Neither is a short or low-entropy value next to a key name that doesn't look secret.
+
+One known gap: an unquoted value that starts with `[`, as in `password=[x]pw99`, isn't masked. Unquoted values end at `[` so that code like `tokens=[a, b]` isn't taken for a secret. Quoted values, URLs, headers and the uppercase `NAME=value` form are not affected.
+
+If you paste secrets into prompts, treat the data folder as holding secrets. Keep it in your user profile, and don't sync it to shared storage.
+
+## Keeping a session off the record
+
+Start or end a prompt with `[off-record]` or `[no-memory]`, in any case, and Relaybook keeps nothing from that session or from any session it started, such as a subagent. On the next sync their journal files are deleted, their rows leave the index, and `tombstones.jsonl` gets a hash of each one so they're never read again.
+
+This works on what's in the transcript when Relaybook reads it. Text from before the marker, synced in an earlier run, is deleted along with the rest of the session. The tool's own transcript is untouched: Relaybook can't change what Claude Code keeps in `~/.claude`.
+
+## What the MCP server returns
+
+`relaybook mcp` gives a model past prompts, replies and commands. Those are text from earlier sessions, and some of it may have come from places you don't control: a web page, a README, an issue. That makes it a route for prompt injection.
+
+So every response puts the stored text between two boundary lines that carry a random token, new for each response, and says that what's between them is data, not instructions. Stored text can't close the block early: any copy of the token or of the boundary markers inside it is replaced. This lowers the risk. It doesn't remove it, because a model can still choose to follow text it was told is data. The tools only read, so the worst a hostile record can do through Relaybook itself is mislead the model that read it.
+
+## Deleting your data
+
+Delete the data folder. Nothing else holds a copy. To drop just the index, delete `index.db`; `relaybook sync` or `relaybook rebuild` makes a new one from the journal.

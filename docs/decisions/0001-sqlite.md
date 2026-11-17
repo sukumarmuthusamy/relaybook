@@ -122,3 +122,34 @@ The CI logs for Node 24.22.2, 24.22.3 and 26.13.1 contain no warning of any kind
 - The Phase 1 search budget, measured on a realistic generated store, isn't met by `node:sqlite` but is met by `better-sqlite3`.
 - An MCP client or hook host breaks on the stderr warning on older Node 24 releases.
 - `node:sqlite` changes its API, deprecates `DatabaseSync` at runtime, or is removed.
+
+## Follow-up (2026-11-17)
+
+Phase 1 measured the search budget on its own store, as the consequences above asked. `npm run bench` generates 10,000 sessions of 200 events each (2,000,000 events, an 810 MB journal), rebuilds the index from it (1.71 GB), runs a fixed set of 120 queries three times after a warm-up pass, and syncs one new 211-event session twice.
+
+These numbers are from one machine: Windows 11, an Intel i7-6820HQ (4 cores, 8 threads) with 16 GB of memory, Node 24.14.0 and SQLite 3.51.2. That Node is older than the supported minimum, and its SQLite is the slow one from the table above. CI runs the same benchmark on Linux, Windows and macOS with current Node releases; the budget gates on Linux.
+
+The first full-size run found three problems, all fixed:
+
+| Problem                                                                                                                                               | Before                                          | After      |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ---------- |
+| One commit per journal file during a rebuild, so FTS5 wrote and merged a segment per session                                                          | 438 s rebuild                                   | 280 s      |
+| The lanes joined the passages table under the BM25 ranking, reading a passage row for every match                                                     | p95 790 ms, max 1,248 ms (one pass)             | see below  |
+| `node:sqlite` binds JavaScript numbers as REAL, and FTS5 ignores a `rowid` constraint that isn't an INTEGER, so the snippet query scanned every match | 135 ms for one snippet query on the small store | under 1 ms |
+
+The fixes rank inside FTS5 and join only the top rows, put a token for the project into the full-text index, rank lanes that could match more than 10,000 passages by recency instead of BM25, and bind whole numbers as `bigint`. [architecture.md](../architecture.md) describes them.
+
+After the fixes, on the same machine:
+
+| Measure                 | Result                  | Budget                  |
+| ----------------------- | ----------------------- | ----------------------- |
+| Search p50              | 11 to 16 ms             |                         |
+| Search p95              | 39 to 65 ms             | under 60 ms             |
+| Sync of one new session | 150 and 184 ms          | under 2 s               |
+| Rebuild                 | 280 s, 458 MiB peak RSS | under 180 s, under 1 GB |
+
+The p95 range covers eight runs of the query set with the 32 MiB cache: two in the benchmark and six in a rerun that alternated the mmap setting. The 65 ms run came first, straight after the rebuild had written 1.7 GB. The seven later runs were 39 to 59 ms.
+
+**`cache_size` and `mmap_size`:** we compared a 32 MiB and a 2 MiB page cache, each with a 256 MiB memory map and without one. The 2 MiB cache was slower (p95 85 to 87 ms). With the 32 MiB cache, mmap on and off changed places from run to run: 39 to 48 ms against 44 to 59 ms over three alternating rounds. The defaults stay at a 32 MiB cache and a 256 MiB map. A rebuild uses a 256 MiB cache, because the unique index on event ids takes random inserts.
+
+**Still open:** the rebuild misses its budget on this machine. Whether it meets it on Linux, and how far off Windows is with a current Node, comes from the CI run. If Linux misses too, the next step is to shrink the index: it keeps each prompt and reply in the events table and again in the passage text, and the index is twice the size of the journal.
