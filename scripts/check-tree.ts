@@ -1,6 +1,7 @@
 // Checks every tracked file for things that must never be committed: local agent
-// and tool folders, environment files, private keys, secret-shaped strings, and
-// binaries outside the media allowlist. Runs in CI and needs no npm install.
+// and tool folders, local state and benchmark output, environment files, private
+// keys, secret-shaped strings (also inside media and binary metadata), and binaries
+// outside the media allowlist. Runs in CI and needs no npm install.
 // Usage: node scripts/check-tree.ts
 import { execFileSync } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
@@ -27,7 +28,7 @@ const ROOT_FILES = new Set(['claude.md', 'agents.md', 'gemini.md', '.mcp.json'])
 const TOOL_DIRS = new Set(['.claude', '.codex', '.cursor', '.gemini', '.agents', '.windsurf']);
 const PRIVATE_DIR = '.internal';
 const KEY_EXT = new Set(['.pem', '.key', '.p12', '.pfx']);
-const SSH_KEYS = new Set(['id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519']);
+const SSH_KEY = /^id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$/;
 
 export function pathProblems(path: string): string[] {
   const normalized = path.replaceAll('\\', '/');
@@ -41,42 +42,44 @@ export function pathProblems(path: string): string[] {
   if (segments.length === 1 && ROOT_FILES.has(base)) problems.push('local agent instructions');
   if (base === 'claude.local.md') problems.push('local agent instructions');
   if (lower === '.github/copilot-instructions.md') problems.push('local agent instructions');
-  if (lower.startsWith('.relaybook/local/')) problems.push('local relaybook state');
+  if (/(^|\/)\.relaybook\/local(\/|$)/.test(lower)) problems.push('local relaybook state');
+  if (/^bench\/results\/local(\/|$)/.test(lower)) problems.push('local benchmark results');
   if (/^\.env(\..+)?$/.test(base) && base !== '.env.example') problems.push('environment file');
-  if (KEY_EXT.has(posix.extname(base)) || SSH_KEYS.has(base)) problems.push('key file');
+  if (KEY_EXT.has(posix.extname(base)) || SSH_KEY.test(base)) problems.push('key file');
   return problems;
 }
 
 // Each pattern matches the shape of a real credential, not the pattern text itself.
 const SECRET_SHAPES: [string, RegExp][] = [
-  ['private key block', /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----/],
+  ['private key block', /-----BEGIN [A-Z ]{0,20}PRIVATE KEY-----/],
   ['AWS access key id', /\bAKIA[0-9A-Z]{16}\b/],
   ['GitHub token', /\bgh[pousr]_[A-Za-z0-9]{36,}\b/],
   ['GitHub fine-grained token', /\bgithub_pat_[A-Za-z0-9_]{60,}\b/],
   ['Anthropic API key', /\bsk-ant-[A-Za-z0-9_-]{20,}/],
   ['OpenAI API key', /\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}/],
-  ['Slack token', /\bxox[abprs]-[A-Za-z0-9-]{10,}/],
+  ['Slack token', /\bxox[abposr]-[A-Za-z0-9-]{10,}/],
+  ['npm token', /\bnpm_[A-Za-z0-9]{36}\b/],
   ['Google API key', /\bAIza[0-9A-Za-z_-]{35}\b/],
 ];
 
-const PRIVATE_REF = /(?:^|[^A-Za-z0-9_])\.internal[\\/]/;
+const PRIVATE_REF = /\.internal[\\/]/i;
 
 export function contentProblems(path: string, bytes: Uint8Array): string[] {
   const problems: string[] = [];
   const isMedia = MEDIA_EXT.has(extname(path).toLowerCase());
-  if (isMedia) {
-    if (bytes.length > MEDIA_MAX_BYTES) problems.push('media file over 10 MB');
+  const isBinary = bytes.subarray(0, 8000).includes(0);
+  if (isMedia && bytes.length > MEDIA_MAX_BYTES) {
+    problems.push('media file over 10 MB');
     return problems;
   }
-  if (bytes.subarray(0, 8000).includes(0)) {
-    problems.push('binary file outside the media allowlist');
-    return problems;
-  }
-  if (bytes.length > TEXT_MAX_BYTES) {
+  if (!isMedia && isBinary) problems.push('binary file outside the media allowlist');
+  if (!isBinary && bytes.length > TEXT_MAX_BYTES) {
     problems.push('text file over 5 MB');
     return problems;
   }
-  const text = Buffer.from(bytes).toString('utf8');
+  // Binary files are scanned as latin1 too: PNG text chunks, EXIF fields and video
+  // metadata can hold a local path or a pasted token.
+  const text = Buffer.from(bytes).toString(isBinary ? 'latin1' : 'utf8');
   if (path !== '.gitignore' && PRIVATE_REF.test(text)) {
     problems.push('reference to the private working folder');
   }

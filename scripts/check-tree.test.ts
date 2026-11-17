@@ -31,6 +31,12 @@ describe('pathProblems', () => {
     ['certs/server.pem'],
     ['id_ed25519'],
     ['dir\\.cursor\\rules.md'],
+    // Nested local state, local benchmark output and public keys (guard parity).
+    ['packages/x/.relaybook/local/brief.md'],
+    ['.Relaybook/Local'],
+    ['bench/results/local/sqlite.json'],
+    ['bench\\results\\local\\run.json'],
+    ['home/id_rsa.pub'],
   ])('flags %s', (path) => {
     expect(pathProblems(path)).not.toEqual([]);
   });
@@ -43,6 +49,8 @@ describe('pathProblems', () => {
     ['spikes/sqlite/probes.ts'],
     ['.github/workflows/ci.yml'],
     ['internal/notes.md'],
+    ['bench/results/README.md'],
+    ['.relaybook/config.json'],
   ])('allows %s', (path) => {
     expect(pathProblems(path)).toEqual([]);
   });
@@ -58,6 +66,8 @@ describe('contentProblems', () => {
       fake('sk-', 'ant-', repeat('c', 30)),
       fake('sk-', 'proj-', repeat('d', 40)),
       fake('xo', 'xb-', repeat('1', 12)),
+      fake('xo', 'xo-', repeat('2', 12)),
+      fake('np', 'm_', repeat('f', 36)),
       fake('AI', 'za', repeat('e', 35)),
     ];
     for (const sample of samples) {
@@ -72,12 +82,38 @@ describe('contentProblems', () => {
     );
     expect(contentProblems('.gitignore', text(ref))).toEqual([]);
     expect(contentProblems('a.ts', text(`x${privateDir}Name`))).toEqual([]);
+    expect(contentProblems('a.md', text(`see ${privateDir.toUpperCase()}\\x`))).toContain(
+      'reference to the private working folder',
+    );
   });
 
   it('flags binaries outside the media allowlist', () => {
     const bin = new Uint8Array([1, 2, 0, 3]);
     expect(contentProblems('data.db', bin)).toEqual(['binary file outside the media allowlist']);
     expect(contentProblems('shot.PNG', bin)).toEqual([]);
+  });
+
+  // A PNG-like file: magic bytes, a NUL, then a tEXt-style chunk with metadata.
+  const mediaWith = (metadata: string): Uint8Array => {
+    const meta = Buffer.from(metadata, 'latin1');
+    return new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, ...meta, 0xff]);
+  };
+
+  it('scans media metadata for private paths and tokens', () => {
+    expect(contentProblems('shot.png', mediaWith(`Source\0${privateDir}/notes.md`))).toEqual([
+      'reference to the private working folder',
+    ]);
+    expect(
+      contentProblems('demo.mp4', mediaWith(`comment\0${fake('gh', 'p_', repeat('z', 36))}`)),
+    ).toEqual(['looks like a GitHub token']);
+    expect(contentProblems('clean.png', mediaWith('Software\0Example 1.0'))).toEqual([]);
+  });
+
+  it('reports both the binary type and any secret inside it', () => {
+    expect(contentProblems('dump.bin', mediaWith(fake('np', 'm_', repeat('k', 36))))).toEqual([
+      'binary file outside the media allowlist',
+      'looks like a npm token',
+    ]);
   });
 
   it('enforces size limits', () => {
