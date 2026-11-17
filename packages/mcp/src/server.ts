@@ -7,6 +7,7 @@
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import { McpServer } from '@modelcontextprotocol/server';
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
+import type { Readable, Writable } from 'node:stream';
 import type { Home, Logger, Masker } from '@relaybook/core';
 import {
   fileHistory,
@@ -202,14 +203,18 @@ export function createServer(o: McpOptions): McpServer {
 }
 
 /** Serves over stdin and stdout until stdin closes. Resolves with the exit code. */
-export async function serveStdio(o: McpOptions): Promise<number> {
+export async function serveStdio(
+  o: McpOptions,
+  input: Readable = process.stdin,
+  output: Writable = process.stdout,
+): Promise<number> {
   const server = createServer(o);
-  const transport = new StdioServerTransport(process.stdin, process.stdout);
+  const transport = new StdioServerTransport(input, output);
   const closed = new Promise<number>((resolve) => {
     transport.onclose = () => {
       resolve(0);
     };
-    process.stdin.on('end', () => {
+    input.on('end', () => {
       void server.close().then(() => {
         resolve(0);
       });
