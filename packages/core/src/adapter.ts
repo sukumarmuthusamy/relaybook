@@ -27,6 +27,12 @@ export interface ParseContext {
   /** The file's mtime, and the time now, both in ms. */
   mtimeMs: number;
   now: number;
+  /**
+   * What the index already holds for this session, for a read that starts past the
+   * file's first line: a parser whose records don't each carry the working folder takes
+   * the project from here. Left out when the index has nothing.
+   */
+  known?: { project: string | null };
 }
 
 export interface ParseResult {

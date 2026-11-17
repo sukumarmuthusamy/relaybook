@@ -522,6 +522,14 @@ export class Store {
       .map((r) => str(r['session']));
   }
 
+  /** The project the index has for a session: undefined when it doesn't know the session. */
+  sessionProject(tool: Tool, session: string): string | null | undefined {
+    const row = this.db
+      .prepare('SELECT project FROM sessions WHERE tool = ? AND session = ?')
+      .get(tool, session);
+    return row === undefined ? undefined : nstr(row['project']);
+  }
+
   hasEvent(id: string): boolean {
     return this.db.prepare('SELECT 1 AS x FROM events WHERE id = ?').get(id) !== undefined;
   }

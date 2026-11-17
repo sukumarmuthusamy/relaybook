@@ -131,6 +131,7 @@ function syncFile(
   report.lines += read.lines.length;
   const startOffset = read.reset || prev === undefined ? 0 : prev.offset;
   const now = (o.now ?? Date.now)();
+  const known = startOffset > 0 ? store.sessionProject(adapter.tool, src.session) : undefined;
   const parsed = adapter.parse(read.lines, {
     tool: adapter.tool,
     session: src.session,
@@ -139,6 +140,7 @@ function syncFile(
     project: (cwd) => ctx.projects.resolve(cwd).id,
     mtimeMs,
     now,
+    ...(known === undefined ? {} : { known: { project: known } }),
   });
   report.bad += parsed.bad;
   report.skipped += parsed.skipped;
