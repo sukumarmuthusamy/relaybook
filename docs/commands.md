@@ -16,7 +16,13 @@ The examples below use `relaybook` for `node packages/cli/dist/bin.js`. Their ou
 
 Relaybook keeps everything in one data folder: `RELAYBOOK_HOME` if it's set, or `~/.relaybook`. `RELAYBOOK_HOME` must be an absolute path, so running a command from another folder can't create a second store by accident.
 
-Claude Code transcripts are read from `CLAUDE_CONFIG_DIR` if it's set, or `~/.claude`. Relaybook only reads them. It never writes to a tool's folder.
+Claude Code transcripts are read from `CLAUDE_CONFIG_DIR` if it's set, or `~/.claude`, and Codex sessions from `CODEX_HOME` if it's set, or `~/.codex`. Relaybook only reads them. It never writes to a tool's folder.
+
+To stop reading one tool, turn it off in `config.json` in the data folder:
+
+```json
+{ "schema": 1, "tools": { "codex": { "enabled": false } } }
+```
 
 ## sync
 
@@ -25,10 +31,12 @@ Reads new transcript lines into the journal, masks them, and indexes them. It re
 ```
 $ relaybook sync
 claude-code: 3 files, 3 changed, 29 new events, 1 session kept off the record
-Done in 164 ms.
+codex: 0 files, 0 changed, 0 new events
+Done in 130 ms.
 $ relaybook sync
 claude-code: 3 files, 0 changed, 0 new events
-Done in 26 ms.
+codex: 0 files, 0 changed, 0 new events
+Done in 24 ms.
 ```
 
 Lines Relaybook couldn't parse, and record types it doesn't know, are counted in the summary rather than stopping the sync. A file it couldn't read is counted as an error and the other files still sync.

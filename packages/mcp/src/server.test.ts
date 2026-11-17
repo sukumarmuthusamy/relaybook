@@ -280,6 +280,11 @@ describe('relaybook mcp, as a child process', () => {
         PATH: process.env['PATH'] ?? '',
         SYSTEMROOT: process.env['SYSTEMROOT'] ?? '',
         RELAYBOOK_HOME: home.root,
+        // No tool folder outside the test folder.
+        CLAUDE_CONFIG_DIR: path.join(root, 'no-claude'),
+        CODEX_HOME: path.join(root, 'no-codex'),
+        HOME: path.join(root, 'no-user'),
+        USERPROFILE: path.join(root, 'no-user'),
       },
       cwd: root,
       stdio: ['pipe', 'pipe', 'pipe'],

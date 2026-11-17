@@ -12,7 +12,14 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ConfigError, defaultConfig, loadConfig, parseConfig, saveConfig } from './config.ts';
+import {
+  ConfigError,
+  defaultConfig,
+  loadConfig,
+  parseConfig,
+  saveConfig,
+  toolEnabled,
+} from './config.ts';
 import { appendFileSecure, retryBusy, writeFileAtomic } from './fsutil.ts';
 import { ensureHome, HomeError, resolveHome } from './home.ts';
 import { DROPPED, Logger } from './log.ts';
@@ -109,6 +116,13 @@ describe('config', () => {
     expect(loadConfig(file)).toEqual(config);
   });
 
+  it('turns a tool off only when config.json says so', () => {
+    const c = parseConfig({ schema: 1, tools: { codex: { enabled: false } } });
+    expect(toolEnabled(c, 'codex')).toBe(false);
+    expect(toolEnabled(c, 'claude-code')).toBe(true);
+    expect(toolEnabled(defaultConfig(), 'codex')).toBe(true);
+  });
+
   it('fills missing sections and ignores unknown keys', () => {
     expect(parseConfig({ schema: 1, later: true })).toEqual(defaultConfig());
   });
@@ -139,6 +153,9 @@ describe('config', () => {
     ['an empty allow entry', { schema: 1, mask: { allow: [''] } }],
     ['a tiny log size', { schema: 1, log: { maxBytes: 10 } }],
     ['too many log files', { schema: 1, log: { keep: 100 } }],
+    ['tools that are not an object', { schema: 1, tools: [] }],
+    ['an unknown tool', { schema: 1, tools: { 'no-such-tool': { enabled: false } } }],
+    ['a tool without enabled', { schema: 1, tools: { codex: {} } }],
   ])('refuses %s with a fix line', (_label, value) => {
     expect(() => parseConfig(value)).toThrow(ConfigError);
     try {

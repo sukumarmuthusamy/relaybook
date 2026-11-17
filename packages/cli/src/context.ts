@@ -1,6 +1,6 @@
 // Shared setup for commands: the data folder, config, masker, log and project.
 
-import { claudeCodeAdapter, claudeRoot } from '@relaybook/adapters';
+import { claudeCodeAdapter, claudeRoot, codexAdapter, codexRoot } from '@relaybook/adapters';
 import type { Adapter, Config, Home } from '@relaybook/core';
 import {
   ConfigError,
@@ -10,6 +10,7 @@ import {
   Masker,
   ProjectResolver,
   resolveHome,
+  toolEnabled,
 } from '@relaybook/core';
 import { homedir } from 'node:os';
 import type { Io } from './io.ts';
@@ -51,7 +52,11 @@ export function createContext(io: Io): Context {
     masker,
     log,
     projects: new ProjectResolver(),
-    adapters: () => [claudeCodeAdapter(claudeRoot(io.env, userHome))],
+    adapters: () =>
+      [
+        claudeCodeAdapter(claudeRoot(io.env, userHome)),
+        codexAdapter(codexRoot(io.env, userHome)),
+      ].filter((a) => toolEnabled(config, a.tool)),
   };
 }
 

@@ -2,6 +2,8 @@
 
 import { readFileSync } from 'node:fs';
 import { errorCode, writeFileAtomic } from './fsutil.ts';
+import type { Tool } from './events.ts';
+import { isTool } from './events.ts';
 import { patternRisk } from './mask/pattern.ts';
 
 export const CONFIG_SCHEMA = 1;
@@ -26,10 +28,20 @@ export interface Config {
     /** Rotated files kept. */
     keep: number;
   };
+  /**
+   * Per tool. A tool that isn't listed is read when its folder exists. The section is
+   * optional, so a file with it still has schema 1 and older releases skip it.
+   */
+  tools: Partial<Record<Tool, { enabled: boolean }>>;
 }
 
 export function defaultConfig(): Config {
-  return { schema: 1, mask: { rules: [], allow: [] }, log: { maxBytes: 1_048_576, keep: 3 } };
+  return {
+    schema: 1,
+    mask: { rules: [], allow: [] },
+    log: { maxBytes: 1_048_576, keep: 3 },
+    tools: {},
+  };
 }
 
 export class ConfigError extends Error {
@@ -130,7 +142,22 @@ export function parseConfig(value: unknown, file = 'config.json'): Config {
       config.log.keep = keep as number;
     }
   }
+  const tools = value['tools'];
+  if (tools !== undefined) {
+    if (!isObject(tools)) throw bad(file, '"tools" must be an object');
+    for (const [id, t] of Object.entries(tools)) {
+      if (!isTool(id)) throw bad(file, `"tools.${id}" is not a tool Relaybook knows`);
+      if (!isObject(t) || typeof t['enabled'] !== 'boolean')
+        throw bad(file, `"tools.${id}" must be an object with "enabled": true or false`);
+      config.tools[id] = { enabled: t['enabled'] };
+    }
+  }
   return config;
+}
+
+/** Whether a tool is read: yes unless config.json turns it off. */
+export function toolEnabled(config: Config, tool: Tool): boolean {
+  return config.tools[tool]?.enabled !== false;
 }
 
 /** Reads config.json. A missing file gives the defaults. */

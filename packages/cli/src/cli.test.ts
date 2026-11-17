@@ -15,6 +15,7 @@ import { parseAcl, checkAcl, checkIndex, checkModes, checkNode } from './doctor.
 import { parseAsof, parseSince, projectLabel, shortSession } from './format.ts';
 import type { Io } from './io.ts';
 import { EXIT, printable, styleFor } from './io.ts';
+import { createContext } from './context.ts';
 import { main } from './main.ts';
 
 const FIXTURE = path.join(import.meta.dirname, '../../adapters/fixtures/claude-code/2.1.318');
@@ -29,6 +30,10 @@ beforeAll(() => {
   env = {
     RELAYBOOK_HOME: path.join(root, 'home'),
     CLAUDE_CONFIG_DIR: path.join(root, 'claude'),
+    // Every tool's folder points into the test folder, so no test reads real history.
+    CODEX_HOME: path.join(root, 'codex'),
+    HOME: path.join(root, 'user'),
+    USERPROFILE: path.join(root, 'user'),
     NO_COLOR: '1',
     PATH: process.env['PATH'] ?? '',
     SYSTEMROOT: process.env['SYSTEMROOT'] ?? '',
@@ -108,6 +113,22 @@ describe('relaybook, in process', () => {
     expect(s).toMatchObject({ journal: { sessions: 2 }, index: { sessions: 2 }, errorsLastDay: 0 });
     const r = await run(['rebuild']);
     expect(r.out).toMatch(/^Rebuilt the index from the journal: 29 events in \d+ ms\.\n$/);
+  });
+
+  it('reads no tool folder outside the test folder', () => {
+    const ctx = createContext({
+      out: () => undefined,
+      err: () => undefined,
+      env,
+      cwd: root,
+      tty: false,
+      now: () => 0,
+    });
+    const adapters = ctx.adapters();
+    expect(adapters.map((a) => a.tool).sort()).toEqual(['claude-code', 'codex']);
+    for (const a of adapters)
+      for (const f of a.discover())
+        expect(path.relative(root, f.path).startsWith('..')).toBe(false);
   });
 
   it('runs every doctor check', async () => {
