@@ -1,9 +1,10 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "rootDir": "src",
-    "outDir": "dist",
-    "tsBuildInfoFile": "dist/.tsbuildinfo"
+    "composite": false,
+    "incremental": false,
+    "noEmit": true,
+    "customConditions": ["source"]
   },
   "include": ["src"]
 }

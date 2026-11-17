@@ -6,7 +6,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "engines": {
-    "node": ">=24"
+    "node": ">=24.15.0"
   },
   "workspaces": [
     "packages/*",
@@ -14,8 +14,8 @@
     "spikes/startup"
   ],
   "scripts": {
-    "build": "tsc -b",
-    "typecheck": "tsc -b --noEmit",
+    "build": "tsc -b tsconfig.build.json",
+    "typecheck": "tsc -b --noEmit && tsc -p tsconfig.packages.json",
     "lint": "eslint . && prettier --check .",
     "format:check": "prettier --check .",
     "format": "prettier --write .",

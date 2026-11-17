@@ -26,14 +26,15 @@ Node 22 lacks some of these, and supporting it would mean a native SQLite module
 
 ## Decision
 
-The minimum supported version is Node.js 24. `engines` says `>=24` in every package. CI tests Node 24 and 26 on Linux, Windows and macOS.
+The minimum supported version is Node.js 24.15.0, the first 24.x release where `node:sqlite` is a release candidate and prints no warning. `engines` says `>=24.15.0` in every package. CI tests Node 24 and 26 on Linux, Windows and macOS.
 
 ## Consequences
 
 - No polyfills or fallbacks for Node 22 and older.
 - 24 is already in maintenance, so new runtime features land in 26 first. We don't use anything that's 26-only while 24 is the minimum.
 - `node:sqlite` is a release candidate on 24.15.0 and later, and experimental before that. Its API could still change within the 24 line, so the driver sits behind a small interface.
-- The exact minimum 24.x minor isn't verified yet. Local work used 24.14.0, and CI uses the latest 24.x. Before the first release we pin `engines` to the oldest 24.x minor that CI has actually run, or test against one.
+- CI runs the latest 24.x, not 24.15.0 itself. Before the first release, CI also runs one job on exactly 24.15.0, so the minimum is a version we've tested.
+- Users on 24.0–24.14 get an `engines` warning from npm, and `node:sqlite` prints an `ExperimentalWarning` on those versions.
 
 ## Revisit when
 
