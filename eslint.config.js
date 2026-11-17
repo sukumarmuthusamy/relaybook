@@ -5,7 +5,14 @@ import tseslint from 'typescript-eslint';
 export default tseslint.config(
   {
     // Dot-directories hold local tool state and scratch clones, never source.
-    ignores: ['**/.*/**', '**/dist/**', '**/coverage/**', '**/node_modules/**'],
+    ignores: [
+      '**/.*/**',
+      '**/dist/**',
+      '**/coverage/**',
+      '**/node_modules/**',
+      // Standalone package with its own dependencies and typecheck script.
+      'spikes/sqlite-native/**',
+    ],
   },
   eslint.configs.recommended,
   tseslint.configs.strictTypeChecked,
