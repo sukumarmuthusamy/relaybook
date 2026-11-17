@@ -19,12 +19,17 @@ export function newBoundary(): string {
   return randomBytes(12).toString('hex');
 }
 
-/** Removes the boundary token and the marker text from stored text. */
+/** Any run of two or more < before a marker word, in any case. */
+const MARKER = /<{2,}(?=(?:end-)?relaybook-records)/giu;
+
+/**
+ * Removes the boundary token and the marker text from stored text, in any case. Each
+ * run of < before a marker word becomes exactly two, so no extra < can be left over to
+ * rebuild a marker. Neither replacement can make text the other one looks for.
+ */
 export function neutralize(text: string, boundary: string): string {
-  return text
-    .replaceAll(boundary, '[boundary removed]')
-    .replaceAll(CLOSE, '<<end-relaybook-records')
-    .replaceAll(OPEN, '<<relaybook-records');
+  const token = new RegExp(boundary.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'giu');
+  return text.replace(token, '[boundary removed]').replace(MARKER, '<<');
 }
 
 export function fence(body: string, boundary: string = newBoundary()): string {
