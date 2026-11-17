@@ -9,7 +9,7 @@ export const WORKFLOW = '.github/workflows/ci.yml';
 export const GATE = 'all-passed';
 
 /** Jobs that must run and succeed on every event. */
-export const ALWAYS = ['changes', 'guard', 'zizmor'] as const;
+export const ALWAYS = ['changes', 'guard', 'zizmor', 'format'] as const;
 /** Jobs that may be skipped by design when their inputs didn't change. */
 export const CONDITIONAL = [
   'lint',

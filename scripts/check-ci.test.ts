@@ -70,7 +70,7 @@ describe('resultProblems', () => {
     expect(resultProblems(needsJson(results))).toEqual([]);
   });
 
-  it.each(['changes', 'guard', 'zizmor'])('fails when %s was skipped', (job) => {
+  it.each(['changes', 'guard', 'zizmor', 'format'])('fails when %s was skipped', (job) => {
     const results = allSuccess();
     results[job] = 'skipped';
     expect(resultProblems(needsJson(results))).toHaveLength(1);
