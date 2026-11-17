@@ -319,6 +319,39 @@ describe('Store', () => {
     s.close();
   });
 
+  it('catches up in session start order after a rebuild that stopped part way', () => {
+    // File names sort differently from start times: a-late, b-early, c-mid.
+    const late = new SessionBuilder('a-late', { at: Date.UTC(2026, 9, 3) }).start().prompt('late');
+    const early = new SessionBuilder('b-early', { at: Date.UTC(2026, 9, 1) })
+      .start()
+      .prompt('early');
+    const mid = new SessionBuilder('c-mid', { at: Date.UTC(2026, 9, 2) }).start().prompt('mid');
+    for (const b of [late, early, mid]) write(b);
+    const order = (s: Store): unknown[] =>
+      s.db
+        .prepare('SELECT session FROM passages ORDER BY rowid')
+        .all()
+        .map((r) => r['session']);
+
+    // A rebuild that stopped after its first batch: only the earliest session is in, and
+    // the index is marked unclean.
+    const s = Store.open(indexFile());
+    s.setMeta('clean', '0');
+    s.indexSessionJournal(journal, early.tool, early.session);
+    s.close();
+    const resumed = Store.open(indexFile());
+    resumed.catchUp(journal);
+    const got = order(resumed);
+    resumed.close();
+
+    deleteIndex(indexFile());
+    const clean = Store.open(indexFile());
+    clean.catchUp(journal);
+    expect(got).toEqual(order(clean));
+    expect(got).toEqual(['b-early', 'c-mid', 'a-late']);
+    clean.close();
+  });
+
   it('drops a version 1 index on upgrade and catches up from the journal', () => {
     const [a] = sample();
     if (a === undefined) throw new Error();

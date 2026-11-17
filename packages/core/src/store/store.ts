@@ -448,16 +448,16 @@ export class Store {
   catchUp(journalDir: string): IndexResult {
     const total: IndexResult = { events: 0, duplicates: 0, bad: 0 };
     const seen = new Set<string>();
-    let entries = listJournal(journalDir);
-    // Into an empty index (a rebuild), sessions go in the order they started, so rowids
-    // follow time the way they do when sessions arrive one sync at a time. Search relies
-    // on that when it ranks only the newest matches of a very common word.
-    if (this.db.prepare('SELECT 1 AS x FROM passages LIMIT 1').get() === undefined) {
-      const at = new Map(entries.map((e) => [e.file, firstEventAt(e.file)]));
-      entries = [...entries].sort(
-        (a, b) => (at.get(a.file) ?? 0) - (at.get(b.file) ?? 0) || (a.file < b.file ? -1 : 1),
-      );
-    }
+    // Sessions go in the order they started, so rowids follow time the way they do when
+    // sessions arrive one sync at a time. Search relies on that when it ranks only the
+    // newest matches of a very common word. That holds for an empty index (a rebuild)
+    // and for one a rebuild left part way: it stopped after a batch, so what it holds is
+    // the earliest sessions, and the rest follow in order. Files already indexed are
+    // only checked, so the order costs one short read per file.
+    const at = new Map(listJournal(journalDir).map((e) => [e, firstEventAt(e.file)]));
+    const entries = [...at.keys()].sort(
+      (a, b) => (at.get(a) ?? 0) - (at.get(b) ?? 0) || (a.file < b.file ? -1 : 1),
+    );
     // Files are indexed in batches, one transaction each. A commit per file would make
     // FTS5 write and merge a new segment for every session, which made a rebuild of
     // 10,000 sessions spend most of its time committing.
