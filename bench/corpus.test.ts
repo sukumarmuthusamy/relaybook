@@ -1,8 +1,12 @@
 import { parseLines } from '@relaybook/adapters';
-import { parseEvent } from '@relaybook/core';
+import { homeAt, Logger, parseEvent, rebuild } from '@relaybook/core';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { claudeTranscript, corpus, queries, sessionEvents, sessionId } from './corpus.ts';
-import { timing } from './run.ts';
+import { generate } from './generate.ts';
+import { dropSyncSessions, syncOneSession, timing } from './run.ts';
 
 const c = corpus();
 
@@ -63,5 +67,25 @@ describe('timing', () => {
     const t = timing(Array.from({ length: 100 }, (_, i) => i + 1));
     expect(t).toEqual({ count: 100, p50Ms: 50, p95Ms: 95, maxMs: 100 });
     expect(timing([3])).toEqual({ count: 1, p50Ms: 3, p95Ms: 3, maxMs: 3 });
+  });
+});
+
+describe('sync of one new session', () => {
+  it('measures new events on a reused store too', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'rb-bench-'));
+    try {
+      const home = homeAt(path.join(root, 'home'));
+      generate(home.root, 3, 20, 7);
+      const log = new Logger({ dir: home.logs, maxBytes: 100_000, keep: 1, mask: (t) => t });
+      for (let run = 0; run < 2; run++) {
+        // What bench/run.ts does on each run over the same store.
+        dropSyncSessions(home, 7, 3);
+        rebuild(home, log);
+        const syncs = syncOneSession(home, root, corpus(7), 7, 3);
+        expect(syncs.map((x) => x.events > 0)).toEqual([true, true]);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

@@ -10,8 +10,20 @@ import { cpus, tmpdir, totalmem } from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { claudeCodeAdapter } from '@relaybook/adapters';
-import { homeAt, Logger, Masker, search, sqliteInfo, Store, sync, VERSION } from '@relaybook/core';
-import { claudeTranscript, corpus, DEFAULT_SEED, queries, sessionId } from './corpus.ts';
+import type { Home, SearchOptions } from '@relaybook/core';
+import {
+  deleteSession,
+  homeAt,
+  Logger,
+  Masker,
+  search,
+  sqliteInfo,
+  Store,
+  sync,
+  VERSION,
+} from '@relaybook/core';
+import type { Corpus } from './corpus.ts';
+import { claudeTranscript, corpus, DEFAULT_SEED, END, queries, sessionId } from './corpus.ts';
 import type { Generated } from './generate.ts';
 import { generate, MANIFEST } from './generate.ts';
 
@@ -50,6 +62,59 @@ function fileBytes(file: string): number {
   return n;
 }
 
+/** The ids of the sessions the "sync of one new session" step writes: never in the generated store. */
+export function syncSessionIds(seed: number, sessions: number): string[] {
+  return [0, 1].map((n) => sessionId(seed + 1, sessions + n));
+}
+
+/**
+ * Takes the sync step's sessions out of the journal, so a reused store measures a sync
+ * of new sessions. Without this, a second run found them in the journal from the first
+ * run, the rebuild indexed them, and the sync measured 0 events.
+ */
+export function dropSyncSessions(home: Home, seed: number, sessions: number): void {
+  for (const s of syncSessionIds(seed, sessions)) deleteSession(home.journal, 'claude-code', s);
+}
+
+/** Writes each sync step session as a new Claude Code transcript and times one sync for it. */
+export function syncOneSession(
+  home: Home,
+  root: string,
+  c: Corpus,
+  seed: number,
+  sessions: number,
+): { ms: number; events: number }[] {
+  const claude = path.join(root, 'claude');
+  rmSync(claude, { recursive: true, force: true });
+  rmSync(home.cursors, { force: true });
+  const masker = new Masker();
+  const log = new Logger({ dir: home.logs, maxBytes: 1_000_000, keep: 1, mask: (t) => t });
+  return syncSessionIds(seed, sessions).map((session) => {
+    const dir = path.join(claude, 'projects', 'bench');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      path.join(dir, `${session}.jsonl`),
+      claudeTranscript(c, session, '/work/bench', 35),
+    );
+    const t0 = performance.now();
+    const r = sync({ home, adapters: [claudeCodeAdapter(claude)], masker, log });
+    return { ms: Math.round(performance.now() - t0), events: r.tools['claude-code']?.events ?? 0 };
+  });
+}
+
+const DAY = 86_400_000;
+
+/**
+ * The query set again with one filter on every query, timed on the default store
+ * settings: a tool filter, a time window (the last 30 days of the corpus) and an as-of
+ * time (half a year before its end).
+ */
+export const FILTERS = [
+  { name: 'tool', options: { tool: 'claude-code' } },
+  { name: 'since 30 days', options: { since: END - 30 * DAY } },
+  { name: 'as of 180 days ago', options: { asof: END - 180 * DAY } },
+] as const satisfies readonly { name: string; options: SearchOptions }[];
+
 function storeFor(root: string, sessions: number, events: number, seed: number): Generated {
   const manifest = path.join(root, MANIFEST);
   if (existsSync(manifest)) {
@@ -85,6 +150,7 @@ function main(): number {
 
   say(`store: ${String(sessions)} sessions x ${String(perSession)} events in ${root}`);
   const generated = storeFor(home.root, sessions, perSession, seed);
+  dropSyncSessions(home, seed, sessions);
 
   say('rebuild...');
   const child = spawnSync(
@@ -124,24 +190,33 @@ function main(): number {
     }
   });
 
+  say('filtered search...');
+  const filtered = (() => {
+    const store = Store.open(home.index, { readOnly: true });
+    try {
+      return FILTERS.map((f) => {
+        const run = (): number[] =>
+          set.map((q) => {
+            const t0 = performance.now();
+            search(store, q.text, {
+              project: q.project,
+              allProjects: q.project === null,
+              ...f.options,
+            });
+            return performance.now() - t0;
+          });
+        run(); // warm-up, not counted
+        const samples: number[] = [];
+        for (let i = 0; i < repeat; i++) samples.push(...run());
+        return { filter: f.name, ...timing(samples) };
+      });
+    } finally {
+      store.close();
+    }
+  })();
+
   say('sync of one new session...');
-  const claude = path.join(root, 'claude');
-  rmSync(claude, { recursive: true, force: true });
-  rmSync(home.cursors, { force: true });
-  const masker = new Masker();
-  const log = new Logger({ dir: home.logs, maxBytes: 1_000_000, keep: 1, mask: (t) => t });
-  const syncs = [0, 1].map((n) => {
-    const session = sessionId(seed + 1, sessions + n);
-    const dir = path.join(claude, 'projects', 'bench');
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(
-      path.join(dir, `${session}.jsonl`),
-      claudeTranscript(c, session, '/work/bench', 35),
-    );
-    const t0 = performance.now();
-    const r = sync({ home, adapters: [claudeCodeAdapter(claude)], masker, log });
-    return { ms: Math.round(performance.now() - t0), events: r.tools['claude-code']?.events ?? 0 };
-  });
+  const syncs = syncOneSession(home, root, c, seed, sessions);
 
   const result = {
     relaybook: VERSION,
@@ -163,6 +238,7 @@ function main(): number {
       peakRssMiB: Math.round(rebuilt.maxRssKiB / 1024),
     },
     search: searches,
+    searchFiltered: filtered,
     syncOneSession: syncs,
     budgets: BUDGETS,
   };
@@ -170,6 +246,7 @@ function main(): number {
   const misses = [
     (searches[0]?.p95Ms ?? Infinity) >= BUDGETS.searchP95Ms ? 'search p95' : null,
     worstSync >= BUDGETS.syncOneSessionMs ? 'sync of one session' : null,
+    syncs.some((x) => x.events === 0) ? 'sync of one session measured no events' : null,
     rebuilt.ms >= BUDGETS.rebuildMs ? 'rebuild time' : null,
     result.rebuild.peakRssMiB >= BUDGETS.rebuildRssMiB ? 'rebuild memory' : null,
   ].filter((m) => m !== null);
@@ -181,6 +258,9 @@ function main(): number {
       `rebuild: ${String(rebuilt.events)} events in ${String(rebuilt.ms)} ms, peak RSS ${String(result.rebuild.peakRssMiB)} MiB`,
       ...searches.map(
         (s) => `search (${s.variant}): p50 ${String(s.p50Ms)} ms, p95 ${String(s.p95Ms)} ms`,
+      ),
+      ...filtered.map(
+        (s) => `search, ${s.filter}: p50 ${String(s.p50Ms)} ms, p95 ${String(s.p95Ms)} ms`,
       ),
       `sync of one session: ${syncs.map((s) => `${String(s.events)} events in ${String(s.ms)} ms`).join(', ')}`,
       misses.length === 0 ? 'every budget met' : `missed: ${misses.join(', ')}`,
