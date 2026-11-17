@@ -1,5 +1,6 @@
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { zstdCompressSync } from 'node:zlib';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Adapter, ParseContext, SourceFile } from './adapter.ts';
@@ -113,6 +114,62 @@ describe('sync', () => {
     const r = sync({ home, adapters: [adapter], masker, log, projects });
     expect(r.tools['manual']).toMatchObject({ lines: 3, events: 0 });
     expect({ journal: journalBytes(), index: indexed() }).toEqual(before);
+  });
+
+  it('picks up a plain file that became zstd where the plain read stopped', () => {
+    const plain = path.join(root, 's1.jsonl');
+    writeFileSync(plain, 'prompt add a parser\nreply done that\n');
+    const files: SourceFile[] = [{ path: plain, session: 's1', parent: null }];
+    const adapter = lineAdapter(files);
+    sync({ home, adapters: [adapter], masker, log, projects });
+    // The tool compresses the file, with a line written since the last sync.
+    rmSync(plain);
+    const zst = `${plain}.zst`;
+    writeFileSync(
+      zst,
+      zstdCompressSync(Buffer.from('prompt add a parser\nreply done that\nprompt and a lexer\n')),
+    );
+    files.splice(0, 1, { path: zst, session: 's1', parent: null, encoding: 'zstd' });
+    const r = sync({ home, adapters: [adapter], masker, log, projects });
+    expect(r.tools['manual']).toMatchObject({ lines: 1, events: 1 });
+    expect(
+      sync({ home, adapters: [adapter], masker, log, projects }).tools['manual'],
+    ).toMatchObject({ changed: 0, events: 0 });
+    const journaled = listJournal(home.journal).flatMap((j) => readJournalFile(j.file).events);
+    expect(journaled).toHaveLength(3);
+  });
+
+  it('leaves alone a zstd file of a known session whose bytes differ', () => {
+    const plain = path.join(root, 's1.jsonl');
+    writeFileSync(plain, 'prompt add a parser\nreply done that\n');
+    const files: SourceFile[] = [{ path: plain, session: 's1', parent: null }];
+    const adapter = lineAdapter(files);
+    sync({ home, adapters: [adapter], masker, log, projects });
+    rmSync(plain);
+    const zst = `${plain}.zst`;
+    writeFileSync(zst, zstdCompressSync(Buffer.from('prompt add a parser!\nreply done that\n')));
+    files.splice(0, 1, { path: zst, session: 's1', parent: null, encoding: 'zstd' });
+    expect(
+      sync({ home, adapters: [adapter], masker, log, projects }).tools['manual'],
+    ).toMatchObject({ changed: 0, events: 0 });
+    expect(
+      sync({ home, adapters: [adapter], masker, log, projects }).tools['manual'],
+    ).toMatchObject({ changed: 0, events: 0 });
+    const journaled = listJournal(home.journal).flatMap((j) => readJournalFile(j.file).events);
+    expect(journaled).toHaveLength(2);
+  });
+
+  it('reads a zstd file of a session it has not seen, and counts one it cannot read', () => {
+    const zst = path.join(root, 's2.jsonl.zst');
+    writeFileSync(zst, zstdCompressSync(Buffer.from('prompt old work\nreply old reply\n')));
+    const bad = path.join(root, 's3.jsonl.zst');
+    writeFileSync(bad, 'not zstd\n');
+    const adapter = lineAdapter([
+      { path: zst, session: 's2', parent: null, encoding: 'zstd' },
+      { path: bad, session: 's3', parent: null, encoding: 'zstd' },
+    ]);
+    const r = sync({ home, adapters: [adapter], masker, log, projects });
+    expect(r.tools['manual']).toMatchObject({ events: 2, errors: 1 });
   });
 
   it('holds a file at a line the adapter wants to see again', () => {

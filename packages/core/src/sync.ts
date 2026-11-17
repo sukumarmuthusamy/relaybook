@@ -11,7 +11,15 @@
 import { statSync } from 'node:fs';
 import type { Adapter, SourceFile } from './adapter.ts';
 import type { CursorMap } from './cursors.ts';
-import { cursorKey, loadCursors, mayHaveChanged, readNewLines, saveCursors } from './cursors.ts';
+import type { ReadResult } from './cursors.ts';
+import {
+  cursorKey,
+  loadCursors,
+  mayHaveChanged,
+  readNewLines,
+  readNewLinesZstd,
+  saveCursors,
+} from './cursors.ts';
 import type { MaskedEvent, RelayEvent } from './events.ts';
 import { errorCode } from './fsutil.ts';
 import type { Home } from './home.ts';
@@ -108,7 +116,17 @@ function syncFile(
     o.log.warn('sync.stat', { tool: adapter.tool, err: errorCode(err) ?? 'unknown' });
     return;
   }
-  const read = readNewLines(src.path, prev);
+  let read: ReadResult;
+  if (src.encoding === 'zstd') {
+    const r = readZstd(src, prev, cursors, store, adapter);
+    if (r === null) {
+      o.log.info('sync.zstd-known', { tool: adapter.tool });
+      return;
+    }
+    read = r;
+  } else {
+    read = readNewLines(src.path, prev);
+  }
   report.changed++;
   report.lines += read.lines.length;
   const startOffset = read.reset || prev === undefined ? 0 : prev.offset;
@@ -162,6 +180,34 @@ function syncFile(
   } else {
     cursors[key] = read.cursor;
   }
+}
+
+/**
+ * Reads a zstd file. A tool may compress a session's file after it was read plain, so a
+ * compressed file without a cursor of its own picks up the plain file's cursor: if the
+ * decompressed bytes start the same, only what follows is read. A session the index
+ * already has whose compressed bytes don't match is left alone, because its event ids
+ * come from byte offsets, and different bytes would index its events twice. Returns null
+ * in that case, after saving a cursor so the file isn't checked again until it changes.
+ */
+function readZstd(
+  src: SourceFile,
+  prev: CursorMap[string] | undefined,
+  cursors: CursorMap,
+  store: Store,
+  adapter: Adapter,
+): ReadResult | null {
+  if (prev !== undefined) return readNewLinesZstd(src.path, prev);
+  const plainKey = src.path.endsWith('.zst') ? cursorKey(src.path.slice(0, -4)) : null;
+  const plain = plainKey === null ? undefined : cursors[plainKey];
+  const read = readNewLinesZstd(src.path, plain);
+  if (plainKey !== null && plain !== undefined) Reflect.deleteProperty(cursors, plainKey);
+  const known = store.hasSession(adapter.tool, src.session);
+  if (known && (plain === undefined || read.reset)) {
+    cursors[cursorKey(src.path)] = read.cursor;
+    return null;
+  }
+  return read;
 }
 
 /** Reads every adapter's new lines into the journal and the index. */

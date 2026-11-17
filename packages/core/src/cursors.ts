@@ -8,6 +8,7 @@
 
 import { createHash } from 'node:crypto';
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
+import { zstdDecompressSync } from 'node:zlib';
 import { retryBusy, writeFileAtomic } from './fsutil.ts';
 import { canonicalPath, pathKey } from './paths.ts';
 
@@ -72,20 +73,7 @@ export function readNewLines(file: string, prev: Cursor | undefined): ReadResult
       }
     }
 
-    const chunk = readRange(fd, start, size - start);
-    const lastNewline = chunk.lastIndexOf(0x0a);
-    const complete = lastNewline < 0 ? chunk.subarray(0, 0) : chunk.subarray(0, lastNewline + 1);
-    const lines: Line[] = [];
-    let pos = 0;
-    while (pos < complete.length) {
-      const nl = complete.indexOf(0x0a, pos);
-      let end = nl;
-      if (end > pos && complete[end - 1] === 0x0d) end--;
-      lines.push({ offset: start + pos, text: complete.toString('utf8', pos, end) });
-      pos = nl + 1;
-    }
-
-    const offset = start + complete.length;
+    const { lines, offset } = completeLines(readRange(fd, start, size - start), start);
     const headLen = Math.min(
       HEAD_BYTES,
       Math.max(offset, prev !== undefined && !reset ? prev.headLen : 0),
@@ -101,6 +89,72 @@ export function readNewLines(file: string, prev: Cursor | undefined): ReadResult
   } finally {
     closeSync(fd);
   }
+}
+
+/** The complete lines of `chunk`, which starts at byte `start` of its file. */
+function completeLines(chunk: Buffer, start: number): { lines: Line[]; offset: number } {
+  const lastNewline = chunk.lastIndexOf(0x0a);
+  const complete = lastNewline < 0 ? chunk.subarray(0, 0) : chunk.subarray(0, lastNewline + 1);
+  const lines: Line[] = [];
+  let pos = 0;
+  while (pos < complete.length) {
+    const nl = complete.indexOf(0x0a, pos);
+    let end = nl;
+    if (end > pos && complete[end - 1] === 0x0d) end--;
+    lines.push({ offset: start + pos, text: complete.toString('utf8', pos, end) });
+    pos = nl + 1;
+  }
+  return { lines, offset: start + complete.length };
+}
+
+/** The largest decompressed size read from one zstd file: a cap against decompression bombs. */
+export const MAX_ZSTD_BYTES = 64 * 1024 * 1024;
+
+/**
+ * readNewLines for a zstd-compressed file. The whole file is decompressed (with a cap,
+ * so a small file can't expand without bound), and offsets, the head hash and the
+ * cursor's offset are positions in the decompressed bytes, as if the file were plain.
+ * The cursor's size and mtime are the compressed file's, so mayHaveChanged() works on
+ * it as on a plain file. Throws when the file isn't zstd or decompresses past the cap.
+ */
+export function readNewLinesZstd(
+  file: string,
+  prev: Cursor | undefined,
+  maxBytes: number = MAX_ZSTD_BYTES,
+): ReadResult {
+  const fd = retryBusy(() => openSync(file, 'r'));
+  let raw: Buffer;
+  let stat;
+  try {
+    stat = fstatSync(fd);
+    raw = readRange(fd, 0, stat.size);
+  } finally {
+    closeSync(fd);
+  }
+  const data = zstdDecompressSync(raw, { maxOutputLength: maxBytes });
+  let start = 0;
+  let reset = false;
+  if (prev !== undefined) {
+    const head = data.subarray(0, Math.min(prev.headLen, data.length));
+    if (data.length < prev.offset || head.length < prev.headLen || hash(head) !== prev.headHash) {
+      reset = true;
+    } else {
+      start = prev.offset;
+    }
+  }
+  const { lines, offset } = completeLines(data.subarray(start), start);
+  const headLen = Math.min(
+    HEAD_BYTES,
+    Math.max(offset, prev !== undefined && !reset ? prev.headLen : 0),
+  );
+  const cursor: Cursor = {
+    offset,
+    size: stat.size,
+    mtimeMs: stat.mtimeMs,
+    headHash: hash(data.subarray(0, headLen)),
+    headLen,
+  };
+  return { lines, cursor, reset };
 }
 
 /** True when the file may have new bytes: its size or mtime moved, or it shrank. */

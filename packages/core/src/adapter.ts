@@ -12,6 +12,8 @@ export interface SourceFile {
   session: string;
   /** For a subagent transcript, the session that started it, known from where it lives. */
   parent: string | null;
+  /** How the file is stored. Plain when left out. */
+  encoding?: 'plain' | 'zstd';
 }
 
 export interface ParseContext {

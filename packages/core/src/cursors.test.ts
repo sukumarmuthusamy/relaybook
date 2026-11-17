@@ -1,5 +1,6 @@
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { zstdCompressSync } from 'node:zlib';
 import path from 'node:path';
 import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -9,6 +10,7 @@ import {
   loadCursors,
   mayHaveChanged,
   readNewLines,
+  readNewLinesZstd,
   saveCursors,
   type Cursor,
   type Line,
@@ -149,6 +151,57 @@ describe('incremental reads', () => {
       }),
       { numRuns: 200, seed: 20261116 },
     );
+  });
+});
+
+describe('readNewLinesZstd', () => {
+  const text = 'one\r\ntwo\nthree\npart';
+  const zst = (): string => path.join(dir, 'source.jsonl.zst');
+
+  it('reads the decompressed lines with the offsets the plain file has', () => {
+    writeFileSync(file, text);
+    writeFileSync(zst(), zstdCompressSync(Buffer.from(text)));
+    const plain = readNewLines(file, undefined);
+    const packed = readNewLinesZstd(zst(), undefined);
+    expect(packed.lines).toEqual(plain.lines);
+    expect(packed.cursor.offset).toBe(plain.cursor.offset);
+    expect(packed.cursor.headHash).toBe(plain.cursor.headHash);
+  });
+
+  it("goes on from a plain file's cursor when the bytes start the same", () => {
+    writeFileSync(file, 'one\ntwo\n');
+    const plain = readNewLines(file, undefined);
+    writeFileSync(zst(), zstdCompressSync(Buffer.from('one\ntwo\nthree\n')));
+    const r = readNewLinesZstd(zst(), plain.cursor);
+    expect(r.reset).toBe(false);
+    expect(r.lines.map((l) => l.text)).toEqual(['three']);
+    writeFileSync(zst(), zstdCompressSync(Buffer.from('ONE\ntwo\nthree\n')));
+    expect(readNewLinesZstd(zst(), plain.cursor).reset).toBe(true);
+  });
+
+  it('refuses to decompress past the cap, and a file that is not zstd', () => {
+    writeFileSync(zst(), zstdCompressSync(Buffer.alloc(100_000, 0x61)));
+    expect(() => readNewLinesZstd(zst(), undefined, 1_000)).toThrow();
+    expect(readNewLinesZstd(zst(), undefined, 200_000).lines).toEqual([]);
+    writeFileSync(zst(), 'not zstd\n');
+    expect(() => readNewLinesZstd(zst(), undefined)).toThrow();
+  });
+
+  it('reads a cut file like one still being written: complete lines only', () => {
+    // Node returns what a cut frame decompresses to instead of throwing.
+    const whole = zstdCompressSync(Buffer.from(text));
+    writeFileSync(zst(), whole);
+    const all = readNewLinesZstd(zst(), undefined).lines.map((l) => l.text);
+    for (let cut = 1; cut < whole.length; cut++) {
+      writeFileSync(zst(), whole.subarray(0, cut));
+      let got: string[];
+      try {
+        got = readNewLinesZstd(zst(), undefined).lines.map((l) => l.text);
+      } catch {
+        continue; // too short to be a frame at all
+      }
+      expect(all.slice(0, got.length)).toEqual(got);
+    }
   });
 });
 
