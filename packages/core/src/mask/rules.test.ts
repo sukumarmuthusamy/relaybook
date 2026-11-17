@@ -144,21 +144,26 @@ describe('regex cost on 1 MB of adversarial text', () => {
 
   const rules = [...BUILT_IN_RULES, ENTROPY_RULE];
   it.each(rules.map((r) => [r.id, r] as const))('%s stays under 100 ms', (id, rule) => {
-    let worst = 0;
-    let worstInput = '';
-    for (const unit of [...generic, ...nearMisses(id)]) {
-      const text = fill(unit);
-      rule.re.lastIndex = 0;
+    const time = (text: string): number => {
       const t0 = performance.now();
       // Only the scan time matters, so the matches are dropped.
       const matches = text.matchAll(rule.re);
       while (matches.next().done !== true);
-      const ms = performance.now() - t0;
+      return performance.now() - t0;
+    };
+    let worst = 0;
+    let worstUnit = '';
+    for (const unit of [...generic, ...nearMisses(id)]) {
+      const ms = time(fill(unit));
       if (ms > worst) {
         worst = ms;
-        worstInput = unit.slice(0, 30);
+        worstUnit = unit;
       }
     }
-    expect(worst, `worst input ${JSON.stringify(worstInput)}`).toBeLessThan(100);
+    // The slowest input is timed twice more and the fastest run counts, so a pause from
+    // other tests running in parallel isn't taken for a slow pattern.
+    const text = fill(worstUnit);
+    worst = Math.min(worst, time(text), time(text));
+    expect(worst, `worst input ${JSON.stringify(worstUnit.slice(0, 30))}`).toBeLessThan(100);
   });
 });
