@@ -19,7 +19,8 @@ export interface BenchResult {
   driver: string;
   sqliteVersion: string;
   insert: { rows: number; seconds: number; rowsPerSecond: number };
-  build: { passages: number; seconds: number };
+  /** Insert of every passage, FTS5 'optimize' and a WAL checkpoint (TRUNCATE). */
+  build: { passages: number; seconds: number; finalizeSeconds: number };
   query: { count: number; p50Ms: number; p95Ms: number; maxMs: number; meanHits: number };
   dbBytes: number;
 }
@@ -101,11 +102,16 @@ export function runBench(driver: SqliteDriver, options: BenchOptions, dir: strin
   insertBatch(0, options.rows);
   const insertSeconds = (performance.now() - insertStart) / 1000;
 
+  // A full build ends with the index merged and the WAL folded back into the
+  // database file, so both steps count towards the build time.
   const buildStart = performance.now();
   insertBatch(options.rows, options.passages);
-  const buildSeconds = (performance.now() - buildStart) / 1000 + insertSeconds;
+  const finalizeStart = performance.now();
   db.exec("INSERT INTO passages_fts (passages_fts) VALUES ('optimize')");
   db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
+  const end = performance.now();
+  const finalizeSeconds = (end - finalizeStart) / 1000;
+  const buildSeconds = (end - buildStart) / 1000 + insertSeconds;
 
   const search = db.prepare(
     'SELECT rowid, snippet(passages_fts, 0, ?, ?, ?, 12) AS s FROM passages_fts ' +
@@ -139,7 +145,11 @@ export function runBench(driver: SqliteDriver, options: BenchOptions, dir: strin
       seconds: round(insertSeconds),
       rowsPerSecond: Math.round(options.rows / insertSeconds),
     },
-    build: { passages: options.passages, seconds: round(buildSeconds) },
+    build: {
+      passages: options.passages,
+      seconds: round(buildSeconds),
+      finalizeSeconds: round(finalizeSeconds),
+    },
     query: {
       count: options.queries,
       p50Ms: round(percentile(timings, 50), 3),
@@ -156,13 +166,14 @@ export function importTimeMs(specifier: string, runs: number): { p50Ms: number; 
     `const t = performance.now(); await import(${JSON.stringify(specifier)}); ` +
     `process.stdout.write(String(performance.now() - t));`;
   const samples: number[] = [];
-  for (let i = 0; i < runs; i++) {
+  // One warm-up run so the first sample doesn't include a cold disk cache.
+  for (let i = 0; i <= runs; i++) {
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], {
       encoding: 'utf8',
       windowsHide: true,
     });
     if (r.status !== 0) throw new Error(`import of ${specifier} failed: ${r.stderr}`);
-    samples.push(Number(r.stdout));
+    if (i > 0) samples.push(Number(r.stdout));
   }
   samples.sort((x, y) => x - y);
   return { p50Ms: round(percentile(samples, 50)), p95Ms: round(percentile(samples, 95)) };
@@ -205,7 +216,7 @@ export function benchMain(driver: SqliteDriver, importSpecifier: string): void {
       arch: process.arch,
       date: new Date().toISOString(),
       options: { rows: options.rows, passages: options.passages, queries: options.queries },
-      importTime: importTimeMs(importSpecifier, 10),
+      importTime: importTimeMs(importSpecifier, 20),
       ...runBench(driver, options, dir),
     };
     const json = `${JSON.stringify(report, null, 2)}\n`;
