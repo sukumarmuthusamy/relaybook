@@ -1,4 +1,4 @@
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -90,6 +90,29 @@ describe('sync', () => {
     expect(search(store, 'lexer', { allProjects: true }).hits).toHaveLength(1);
     expect(store.getMeta(META_CLEAN)).toBe('1');
     store.close();
+  });
+
+  it('adds nothing when it reads lines again after a crash before the cursor save', () => {
+    const file = path.join(root, 's1.txt');
+    writeFileSync(file, 'prompt add a parser\nreply done that\nprompt and a lexer\n');
+    const adapter = lineAdapter([{ path: file, session: 's1', parent: null }]);
+    sync({ home, adapters: [adapter], masker, log, projects });
+    const journalBytes = (): string[] =>
+      listJournal(home.journal).map((j) => readFileSync(j.file, 'utf8'));
+    const indexed = (): unknown => {
+      const s = Store.open(home.index, { readOnly: true });
+      try {
+        return s.stats();
+      } finally {
+        s.close();
+      }
+    };
+    const before = { journal: journalBytes(), index: indexed() };
+    // The journal and index writes happened; the cursors file didn't.
+    rmSync(home.cursors);
+    const r = sync({ home, adapters: [adapter], masker, log, projects });
+    expect(r.tools['manual']).toMatchObject({ lines: 3, events: 0 });
+    expect({ journal: journalBytes(), index: indexed() }).toEqual(before);
   });
 
   it('holds a file at a line the adapter wants to see again', () => {
