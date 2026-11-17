@@ -1,0 +1,165 @@
+import fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+import { eventId, type RelayEvent } from '../events.ts';
+import {
+  BUILT_IN_RULES,
+  looksRandom,
+  MASK_VERSION,
+  Masker,
+  maskToken,
+  mergeSpans,
+  shannonEntropy,
+} from './masker.ts';
+import { lookAlikes, positives } from './test-support/corpus.ts';
+import { expand, seededRng } from './test-support/template.ts';
+
+const masker = new Masker();
+const key = (seed: number): string => expand('AKIA{U16}', seededRng(seed));
+
+describe('Masker', () => {
+  it('replaces a known shape and keeps the text around it', () => {
+    const k = key(1);
+    expect(masker.mask(`use ${k} for staging`)).toBe(
+      `use ${maskToken('aws-access-key-id')} for staging`,
+    );
+  });
+
+  it('masks only the value of an assignment', () => {
+    const v = expand('{A20}9', seededRng(2));
+    // Two rules find this span; whichever names it, only the value goes.
+    expect(masker.mask(`DB_PASSWORD=${v}`)).toMatch(/^DB_PASSWORD=\[masked:[a-z-]+\]$/);
+  });
+
+  it('leaves empty and secret-free text untouched', () => {
+    expect(masker.mask('')).toBe('');
+    expect(masker.mask('npm test passed')).toBe('npm test passed');
+  });
+
+  it('never masks an allowlisted value', () => {
+    const k = key(3);
+    expect(new Masker({ allow: [k] }).mask(`key ${k}`)).toBe(`key ${k}`);
+  });
+
+  it('applies user rules with a user- prefix', () => {
+    const m = new Masker({ userRules: [{ id: 'acme', pattern: 'acme_[a-z0-9]{8}' }] });
+    expect(m.mask('token acme_abcd1234 here')).toBe(`token ${maskToken('user-acme')} here`);
+  });
+
+  it('survives a user rule that can match the empty string', () => {
+    const m = new Masker({ userRules: [{ id: 'empty', pattern: 'x*' }] });
+    expect(m.mask('abc')).toBe('abc');
+  });
+
+  it('merges overlapping spans into one token', () => {
+    expect(
+      mergeSpans([
+        { start: 5, end: 10, rule: 'b' },
+        { start: 0, end: 6, rule: 'a' },
+        { start: 20, end: 25, rule: 'c' },
+      ]),
+    ).toEqual([
+      { start: 0, end: 10, rule: 'a' },
+      { start: 20, end: 25, rule: 'c' },
+    ]);
+  });
+
+  it('masks every text field of an event and records the version', () => {
+    const k = key(4);
+    const event: RelayEvent = {
+      v: 1,
+      id: eventId('claude-code', 's', 0, 0),
+      session: 's',
+      tool: 'claude-code',
+      project: null,
+      at: 1,
+      maskVersion: 0,
+      kind: 'command',
+      cmd: `aws configure set aws_access_key_id ${k}`,
+      exit: null,
+      isTest: false,
+    };
+    const masked = masker.maskEvent(event);
+    expect(masked.maskVersion).toBe(MASK_VERSION);
+    expect(JSON.stringify(masked)).not.toContain(k);
+    // The input event is left as it was.
+    expect(JSON.stringify(event)).toContain(k);
+  });
+});
+
+describe('entropy pass', () => {
+  it('measures entropy in bits per character', () => {
+    expect(shannonEntropy('')).toBe(0);
+    expect(shannonEntropy('aaaa')).toBe(0);
+    expect(shannonEntropy('abcd')).toBe(2);
+  });
+
+  it('needs a digit, a letter and enough entropy, and skips UUIDs', () => {
+    expect(looksRandom(expand('{A30}7', seededRng(5)))).toBe(true);
+    expect(looksRandom('aaaaaaaaaaaaaaaaaaaaaaaa1')).toBe(false);
+    expect(looksRandom('abcdefghijklmnopqrstuvwxyz')).toBe(false);
+    expect(looksRandom('5959ae9d-0375-4871-b06c-8bbf10932000')).toBe(false);
+  });
+
+  it('masks a random value next to a secret-looking key that no rule knows', () => {
+    const v = expand('{A28}3', seededRng(6));
+    expect(masker.mask(`"signing_key": "${v}"`)).toBe(`"signing_key": "${maskToken('entropy')}"`);
+    expect(new Masker({ entropy: false }).mask(`"signing_key": "${v}"`)).toContain(v);
+  });
+});
+
+describe('properties', () => {
+  const pos = positives(7);
+  const neg = lookAlikes(8);
+  const sample = fc.oneof(
+    fc.constantFrom(...pos.map((p) => p.text)),
+    fc.constantFrom(...neg.map((n) => n.text)),
+  );
+  const noise = fc.string({ maxLength: 40 });
+  const text = fc.tuple(noise, sample, noise, sample, noise).map((parts) => parts.join(' '));
+
+  it('is idempotent', () => {
+    fc.assert(
+      fc.property(text, (t) => {
+        const once = masker.mask(t);
+        expect(masker.mask(once)).toBe(once);
+      }),
+      { numRuns: 300, seed: 1 },
+    );
+  });
+
+  it("doesn't reveal a secret's length: secrets of different lengths mask the same", () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 24, max: 99 }), fc.integer({ min: 24, max: 99 }), (a, b) => {
+        const x = expand(`sk_live_{A${String(a)}}`, seededRng(a));
+        const y = expand(`sk_live_{A${String(b)}}`, seededRng(b));
+        expect(masker.mask(`key=${x} done`)).toBe(masker.mask(`key=${y} done`));
+      }),
+      { numRuns: 100, seed: 2 },
+    );
+  });
+
+  it('removes every positive secret, wherever it sits in other text', () => {
+    fc.assert(
+      fc.property(noise, fc.constantFrom(...pos), noise, (before, p, after) => {
+        const out = masker.mask(`${before}\n${p.text}\n${after}`);
+        expect(out.includes(p.secret)).toBe(false);
+      }),
+      { numRuns: 500, seed: 3 },
+    );
+  });
+
+  it('never throws on arbitrary text', () => {
+    fc.assert(
+      fc.property(fc.string({ maxLength: 500, unit: 'binary' }), (t) => {
+        expect(() => masker.mask(t)).not.toThrow();
+      }),
+      { numRuns: 300, seed: 4 },
+    );
+  });
+
+  it('has a rule for every corpus family except the entropy pass', () => {
+    const ids = new Set(BUILT_IN_RULES.map((r) => r.id));
+    const families = new Set(pos.map((p) => p.family));
+    for (const f of families) if (f !== 'entropy') expect(ids.has(f), f).toBe(true);
+  });
+});

@@ -1,0 +1,317 @@
+{
+  "$comment": "Masking rules. Test strings are templates expanded at test time (see mask/test-support/template.ts), so no literal secret is stored here. Named groups starting with \"secret\" mark the part that is masked; without one, the whole match is.",
+  "version": 1,
+  "rules": [
+    {
+      "id": "aws-access-key-id",
+      "pattern": "\\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}(?![0-9A-Za-z])",
+      "flags": "",
+      "mustMatch": ["AKIA{U16}", "id: ASIA{U16}."],
+      "mustNotMatch": ["AKIA{U10}", "AKIA{U16}{U4}"]
+    },
+    {
+      "id": "aws-secret-access-key",
+      "pattern": "secret_?access_?key[\"']?\\s{0,5}[:=]\\s{0,5}[\"']?(?<secret>[A-Za-z0-9/+=]{40})(?![A-Za-z0-9/+=])",
+      "flags": "i",
+      "mustMatch": ["aws_secret_access_key = {S40}", "\"SecretAccessKey\": \"{S40}\""],
+      "mustNotMatch": ["secret_access_key = {S20}"]
+    },
+    {
+      "id": "gcp-api-key",
+      "pattern": "\\bAIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])",
+      "flags": "",
+      "mustMatch": ["AIza{B35}"],
+      "mustNotMatch": ["AIza{B20}"]
+    },
+    {
+      "id": "gcp-oauth-token",
+      "pattern": "\\bya29\\.[0-9A-Za-z_-]{20,2000}",
+      "flags": "",
+      "mustMatch": ["ya29.{B120}"],
+      "mustNotMatch": ["ya29.{B5}"]
+    },
+    {
+      "id": "gcp-client-secret",
+      "pattern": "\\bGOCSPX-[0-9A-Za-z_-]{28}(?![0-9A-Za-z_-])",
+      "flags": "",
+      "mustMatch": ["GOCSPX-{B28}"],
+      "mustNotMatch": ["GOCSPX-{B10}"]
+    },
+    {
+      "id": "azure-storage-key",
+      "pattern": "(?:AccountKey|SharedAccessKey)=(?<secret>[A-Za-z0-9+/]{20,100}={0,2})",
+      "flags": "i",
+      "mustMatch": [
+        "DefaultEndpointsProtocol=https;AccountName=demo;AccountKey={S86}==;EndpointSuffix=core.windows.net",
+        "Endpoint=sb://demo.servicebus.windows.net/;SharedAccessKeyName=root;SharedAccessKey={S43}="
+      ],
+      "mustNotMatch": ["AccountName=demo"]
+    },
+    {
+      "id": "azure-sas-signature",
+      "pattern": "[?&]sig=(?<secret>[A-Za-z0-9%+/]{30,200}={0,2})",
+      "flags": "",
+      "mustMatch": [
+        "https://demo.blob.core.windows.net/c?sv=2022-11-02&se=2026-12-01&sig={S43}%3D"
+      ],
+      "mustNotMatch": ["?sig=short"]
+    },
+    {
+      "id": "azure-client-secret",
+      "pattern": "(?<![A-Za-z0-9_~.-])[A-Za-z0-9_~.-]{3}[0-9]Q~[A-Za-z0-9_~.-]{31,34}(?![A-Za-z0-9_~.-])",
+      "flags": "",
+      "mustMatch": ["{A3}8Q~{A34}"],
+      "mustNotMatch": ["{A3}8Q~{A10}"]
+    },
+    {
+      "id": "github-token",
+      "pattern": "\\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,255}(?![A-Za-z0-9])",
+      "flags": "",
+      "mustMatch": ["ghp_{A36}", "token ghs_{A36}"],
+      "mustNotMatch": ["ghp_{A20}"]
+    },
+    {
+      "id": "github-fine-grained-token",
+      "pattern": "\\bgithub_pat_[A-Za-z0-9_]{22,255}",
+      "flags": "",
+      "mustMatch": ["github_pat_{A22}_{A59}"],
+      "mustNotMatch": ["github_pat_{A5}"]
+    },
+    {
+      "id": "gitlab-token",
+      "pattern": "\\b(?:glpat|gldt|glrt|glcbt|glptt|glft|glimt|glagent|glsoat|gloas)-[A-Za-z0-9_-]{20,64}",
+      "flags": "",
+      "mustMatch": ["glpat-{B20}", "gldt-{B24}"],
+      "mustNotMatch": ["glpat-{B8}"]
+    },
+    {
+      "id": "anthropic-key",
+      "pattern": "\\bsk-ant-[a-z]{2,10}[0-9]{0,3}-[A-Za-z0-9_-]{20,250}",
+      "flags": "",
+      "mustMatch": ["sk-ant-api03-{B93}AA", "sk-ant-admin01-{B93}AA"],
+      "mustNotMatch": ["sk-ant-api03-{B5}"]
+    },
+    {
+      "id": "openai-key",
+      "pattern": "\\bsk-(?:proj-|svcacct-|admin-)?(?:(?=[A-Za-z_-]{0,29}[0-9])|(?=[A-Za-z0-9]{20})(?=[a-z0-9]{0,19}[A-Z])(?=[A-Z0-9]{0,19}[a-z]))[A-Za-z0-9_-]{20,250}",
+      "flags": "",
+      "mustMatch": ["sk-proj-{B20}9{B100}", "sk-{A10}7{A37}", "sk-Ab{Y28}{A18}"],
+      "mustNotMatch": ["sk-short", "sk-loading-spinner-container"]
+    },
+    {
+      "id": "huggingface-token",
+      "pattern": "\\b(?:hf|api_org)_[A-Za-z0-9]{34,40}(?![A-Za-z0-9])",
+      "flags": "",
+      "mustMatch": ["hf_{A34}"],
+      "mustNotMatch": ["hf_{A10}"]
+    },
+    {
+      "id": "stripe-key",
+      "pattern": "\\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,247}",
+      "flags": "",
+      "mustMatch": ["sk_live_{A24}", "rk_test_{A99}"],
+      "mustNotMatch": ["pk_live_{A24}"]
+    },
+    {
+      "id": "stripe-webhook-secret",
+      "pattern": "\\bwhsec_[A-Za-z0-9+/=]{24,100}",
+      "flags": "",
+      "mustMatch": ["whsec_{A32}"],
+      "mustNotMatch": ["whsec_{A5}"]
+    },
+    {
+      "id": "slack-token",
+      "pattern": "\\bxox[abposre]-[A-Za-z0-9-]{10,250}",
+      "flags": "",
+      "mustMatch": ["xoxb-{D12}-{D13}-{A24}", "xoxp-{D12}-{D12}-{D13}-{H32}"],
+      "mustNotMatch": ["xoxb-123"]
+    },
+    {
+      "id": "slack-app-token",
+      "pattern": "\\bxapp-[0-9]-[A-Z0-9]{8,20}-[0-9]{6,20}-[a-f0-9]{30,80}",
+      "flags": "",
+      "mustMatch": ["xapp-1-A{U10}-{D13}-{H64}"],
+      "mustNotMatch": ["xapp-1-A"]
+    },
+    {
+      "id": "slack-webhook",
+      "pattern": "https://hooks\\.slack\\.com/(?:services|workflows|triggers)/[A-Za-z0-9/_-]{20,200}",
+      "flags": "",
+      "mustMatch": ["https://hooks.slack.com/services/T{U10}/B{U10}/{A24}"],
+      "mustNotMatch": ["https://hooks.slack.com/"]
+    },
+    {
+      "id": "twilio-api-key",
+      "pattern": "\\bSK[0-9a-f]{32}(?![0-9A-Za-z])",
+      "flags": "",
+      "mustMatch": ["SK{H32}"],
+      "mustNotMatch": ["SK{H20}"]
+    },
+    {
+      "id": "sendgrid-key",
+      "pattern": "\\bSG\\.[A-Za-z0-9_-]{22}\\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])",
+      "flags": "",
+      "mustMatch": ["SG.{B22}.{B43}"],
+      "mustNotMatch": ["SG.{B10}.{B10}"]
+    },
+    {
+      "id": "npm-token",
+      "pattern": "\\bnpm_[A-Za-z0-9]{36}(?![A-Za-z0-9])",
+      "flags": "",
+      "mustMatch": ["npm_{A36}"],
+      "mustNotMatch": ["npm_{A10}"]
+    },
+    {
+      "id": "npmrc-auth",
+      "pattern": "(?:^|[\\s:])_(?:auth|password)\\s{0,5}=\\s{0,5}[\"']?(?<secret>[^\\s'\"]{8,1000})",
+      "flags": "i",
+      "mustMatch": ["//registry.example.com/:_auth={S40}", "_password={S16}"],
+      "mustNotMatch": ["_auth="]
+    },
+    {
+      "id": "pypi-token",
+      "pattern": "\\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,1000}",
+      "flags": "",
+      "mustMatch": ["pypi-AgEIcHlwaS5vcmc{B70}"],
+      "mustNotMatch": ["pypi-AgEIcHlwaS5vcmc{B10}"]
+    },
+    {
+      "id": "jwt",
+      "pattern": "\\beyJ[A-Za-z0-9_-]{5,2000}\\.eyJ[A-Za-z0-9_-]{5,8000}\\.[A-Za-z0-9_-]{10,2000}",
+      "flags": "",
+      "mustMatch": ["eyJ{B30}.eyJ{B60}.{B43}"],
+      "mustNotMatch": ["eyJ{B30}.eyJ{B60}"]
+    },
+    {
+      "id": "private-key-block",
+      "pattern": "-----BEGIN[A-Z0-9 ]{0,40} PRIVATE KEY(?: BLOCK)?-----(?:\\r?\\n(?:[A-Za-z-]{1,40}: [^\\r\\n]{0,200}\\r?\\n){0,10}[ \\t\\r]{0,20}(?=\\n))?(?:(?!-----|\\n[ \\t\\r]{0,20}\\n)[\\s\\S]){0,20000}(?:-----END[A-Z0-9 ]{0,40} PRIVATE KEY(?: BLOCK)?-----)?",
+      "flags": "",
+      "mustMatch": [
+        "-----BEGIN RSA {PRIVATE} KEY-----\n{S64}\n{S64}\n{S20}==\n-----END RSA {PRIVATE} KEY-----",
+        "-----BEGIN OPENSSH {PRIVATE} KEY-----\n{S64}\n{S30}",
+        "-----BEGIN PGP {PRIVATE} KEY BLOCK-----\n\n{S64}\n=x{A3}\n-----END PGP {PRIVATE} KEY BLOCK-----",
+        "-----BEGIN RSA {PRIVATE} KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,{H32}\n\n{S64}\n-----END RSA {PRIVATE} KEY-----"
+      ],
+      "mustNotMatch": ["-----BEGIN PUBLIC KEY-----\n{S64}\n-----END PUBLIC KEY-----"]
+    },
+    {
+      "id": "authorization-header",
+      "pattern": "\\bAuthorization[\"']?\\s{0,5}[:=]\\s{0,5}[\"']?(?:Basic|Bearer|Token|Bot)\\s{1,5}(?<secret>[A-Za-z0-9._~+/=-]{8,4000})",
+      "flags": "i",
+      "mustMatch": ["Authorization: Basic {S24}=", "-H \"Authorization: Bearer {B40}\""],
+      "mustNotMatch": ["Authorization: Bearer"]
+    },
+    {
+      "id": "bearer-token",
+      "pattern": "\\bBearer\\s{1,5}(?<secret>[A-Za-z0-9._~+/-]{20,4000}={0,2})",
+      "flags": "",
+      "mustMatch": ["Bearer {B40}"],
+      "mustNotMatch": ["Bearer authentication"]
+    },
+    {
+      "id": "url-password",
+      "pattern": "\\b[a-zA-Z][a-zA-Z0-9+.-]{1,20}://[^\\s:/@?#]{0,256}:(?<secret>[^\\s@/?#]{1,256})@",
+      "flags": "",
+      "mustMatch": [
+        "postgres://app:{A16}@db.example.com:5432/app",
+        "https://user:{A12}!x@example.com/",
+        "redis://:{A24}@cache:6379"
+      ],
+      "mustNotMatch": ["http://localhost:3000/path", "https://user@example.com/"]
+    },
+    {
+      "id": "cli-user-password",
+      "pattern": "(?:^|\\s)(?:-u|--user)(?:\\s{1,5}|=)[\"']?[^\\s:'\"]{1,256}:(?<secret>[^\\s'\"]{1,256})",
+      "flags": "",
+      "mustMatch": ["curl -u admin:{A20} https://api.example.com", "curl --user=ci:{A12}x"],
+      "mustNotMatch": ["git push -u origin main"]
+    },
+    {
+      "id": "docker-login-password",
+      "pattern": "\\b(?:docker|podman)[ \\t]{1,5}login(?:[ \\t]{1,5}(?!-p[ \\t=]|--password[ \\t=])(?=((?:(?!docker|podman)[^\\s]){1,256}))\\1(?![^\\s])){0,10}[ \\t]{1,5}(?:-p|--password)(?:[ \\t]{1,5}|=)[\"']?(?<secret>[^\\s'\"]{1,256})",
+      "flags": "",
+      "mustMatch": ["docker login -u ci -p {A20} registry.example.com"],
+      "mustNotMatch": ["docker login --password-stdin"]
+    },
+    {
+      "id": "docker-config-auth",
+      "pattern": "\"(?:auth|identitytoken|registrytoken)\"\\s{0,5}:\\s{0,5}\"(?<secret>[A-Za-z0-9+/=_.-]{8,4000})\"",
+      "flags": "",
+      "mustMatch": ["{\"auths\": {\"registry.example.com\": {\"auth\": \"{S32}=\"}}}"],
+      "mustNotMatch": ["\"auth\": \"\""]
+    },
+    {
+      "id": "mysql-password",
+      "pattern": "\\bmysql(?:dump|admin)?(?:[ \\t]{1,5}(?!-p)(?=((?:(?!mysql)[^\\s]){1,100}))\\1(?![^\\s])){0,10}[ \\t]{1,5}-p(?<secret>[^\\s'\"-][^\\s'\"]{0,255})",
+      "flags": "",
+      "mustMatch": ["mysql -u root -p{A12} app", "mysqldump --host=db -uroot -p{A12} shop"],
+      "mustNotMatch": ["mysql -u root -p app"]
+    },
+    {
+      "id": "secret-flag",
+      "pattern": "(?<![A-Za-z0-9-])--(?:password|passwd|pass|token|api-key|apikey|secret|client-secret|auth-token|access-token|access-key|secret-key)(?:\\s{1,5}|=)(?![$%-])(?:\"(?<secret>[^\"\\n]{1,500})\"|'(?<secret2>[^'\\n]{1,500})'|(?<secret3>[^\\s'\"]{1,500}))",
+      "flags": "",
+      "mustMatch": ["deploy --token {A32}", "login --password=\"{A16} x\"", "--api-key='{A20}'"],
+      "mustNotMatch": [
+        "docker login --password-stdin",
+        "run --token-file token.txt",
+        "--token $TOKEN"
+      ]
+    },
+    {
+      "id": "secret-assignment",
+      "pattern": "(?:secret|token|passw(?:or)?d|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?token|credentials?)(?![a-z])[a-z0-9_.-]{0,30}[\"']?\\s{0,5}(?::=|=>|[:=])\\s{0,5}(?![$<%*]|\\{\\{)(?:\"(?<secret>(?![$<%*]|\\{\\{)[^\"\\n]{6,500})\"|'(?<secret2>(?![$<%*]|\\{\\{)[^'\\n]{6,500})'|(?<secret3>(?=[^\\s'\"(),;\\[\\]{}<>`&]{0,200}[0-9!@#%^*+/=~])(?![$<%*])[^\\s'\"(),;\\[\\]{}<>`.&]{6,200}))",
+      "flags": "i",
+      "mustMatch": [
+        "DB_PASSWORD={A12}9",
+        "export API_KEY=\"{A24}\"",
+        "password: \"{A6} {A6}\"",
+        "client_secret = '{A30}'",
+        "{\"token\": \"{A20}\"}",
+        "_authToken={H8}-{H4}-{H4}-{H4}-{H12}"
+      ],
+      "mustNotMatch": [
+        "token: string;",
+        "max_tokens: 4096",
+        "const token = getToken();",
+        "password: ********",
+        "TOKEN: ${{ secrets.TOKEN }}",
+        "passwordless = true",
+        "secrets.GITHUB_TOKEN"
+      ]
+    },
+    {
+      "id": "env-assignment",
+      "pattern": "(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|AUTH_?TOKEN|CREDENTIALS?)(?![A-Z])[A-Z0-9_]{0,30}=(?![$<%*]|\\{\\{)(?=[^\\s'\"]{0,500}[^\\s'\"0-9])(?<secret>[^\\s'\"]{6,500})",
+      "flags": "",
+      "mustMatch": ["DB_PASSWORD={A10}", "export STRIPE_SECRET_KEY={A24}"],
+      "mustNotMatch": [
+        "MAX_TOKENS=100000",
+        "TOKEN_COUNT=5",
+        "GH_TOKEN=${{ secrets.X }}",
+        "API_KEY=$API_KEY"
+      ]
+    },
+    {
+      "id": "powershell-secure-string",
+      "pattern": "ConvertTo-SecureString\\s{1,5}(?:-String\\s{1,5})?(?:\"(?<secret>[^\"\\n]{1,500})\"|'(?<secret2>[^'\\n]{1,500})')",
+      "flags": "i",
+      "mustMatch": ["ConvertTo-SecureString \"{A16}\" -AsPlainText -Force"],
+      "mustNotMatch": ["ConvertTo-SecureString $plain -AsPlainText"]
+    },
+    {
+      "id": "powershell-env",
+      "pattern": "\\$env:[A-Za-z0-9_]{0,60}(?:SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|ACCESS_?KEY)[A-Za-z0-9_]{0,30}\\s{0,5}=\\s{0,5}(?:\"(?<secret>[^\"\\n]{1,500})\"|'(?<secret2>[^'\\n]{1,500})')",
+      "flags": "i",
+      "mustMatch": ["$env:GH_TOKEN = \"{A5}\""],
+      "mustNotMatch": ["$env:PATH = \"C:\\tools\""]
+    },
+    {
+      "id": "powershell-param",
+      "pattern": "(?:^|\\s)-(?:Password|Token|ApiKey|Secret|ClientSecret|AccessToken|PersonalAccessToken)\\s{1,5}(?![$(@-])(?:\"(?<secret>[^\"\\n]{1,500})\"|'(?<secret2>[^'\\n]{1,500})'|(?<secret3>[^\\s'\"]{1,500}))",
+      "flags": "i",
+      "mustMatch": ["Connect-Thing -Token {A24}", "New-Login -Password '{A10}'"],
+      "mustNotMatch": ["Connect-Thing -Token $token", "-Credential (Get-Credential)"]
+    }
+  ]
+}
