@@ -199,6 +199,18 @@ describe('passages', () => {
     ).toBe('edited one.ts, two.ts, three.ts and 1 more; ran 2 commands, 1 test; 1 failed');
   });
 
+  it('keeps a command once when its tool call already holds it', () => {
+    const b = new SessionBuilder('s1')
+      .prompt('list files')
+      .call('Bash', '$ ls -A')
+      .cmd('ls -A')
+      .cmd('git status');
+    let open: ReturnType<typeof fold> = null;
+    for (const [i, e] of b.events.entries()) open = fold(open, e, i);
+    expect(open?.body).toBe('list files\n$ ls -A\ngit status');
+    expect(open?.commands).toBe(2);
+  });
+
   it('keeps the start of a very long passage', () => {
     const b = new SessionBuilder('s1').prompt('x'.repeat(MAX_BODY - 10)).reply('y'.repeat(100));
     let open: ReturnType<typeof fold> = null;
