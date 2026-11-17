@@ -1,0 +1,26 @@
+{
+  "name": "@relaybook/mcp",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The Relaybook MCP server: search past sessions from a coding tool.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24.15.0"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.4.0",
+    "@relaybook/core": "0.0.0",
+    "zod": "4.6.7"
+  }
+}

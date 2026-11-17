@@ -12,5 +12,18 @@ process.on('warning', (w) => {
 });
 
 const { main } = await import('./main.ts');
-const code = await main(process.argv.slice(2));
+const code = await main(process.argv.slice(2), undefined, async (ctx) => {
+  // Loaded only for this command, so the others start without the MCP package.
+  const [{ serveStdio }, { currentProject }] = await Promise.all([
+    import('@relaybook/mcp'),
+    import('./context.ts'),
+  ]);
+  let project: string | null | undefined;
+  return serveStdio({
+    home: ctx.home,
+    masker: ctx.masker,
+    log: ctx.log,
+    project: () => (project ??= currentProject(ctx)),
+  });
+});
 process.exitCode = code;
