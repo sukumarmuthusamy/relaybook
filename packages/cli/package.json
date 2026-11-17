@@ -1,0 +1,28 @@
+{
+  "name": "@relaybook/cli",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The relaybook command.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24.15.0"
+  },
+  "bin": {
+    "relaybook": "./dist/bin.js"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/main.ts",
+      "types": "./dist/main.d.ts",
+      "default": "./dist/main.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@relaybook/adapters": "0.0.0",
+    "@relaybook/core": "0.0.0"
+  }
+}

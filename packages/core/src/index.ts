@@ -1,4 +1,6 @@
 export const VERSION = '0.0.0';
+/** The oldest Node this release supports; matches engines in package.json. */
+export const MIN_NODE = '24.15.0';
 
 export * from './adapter.ts';
 export * from './config.ts';

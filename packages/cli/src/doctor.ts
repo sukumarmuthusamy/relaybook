@@ -1,0 +1,323 @@
+// relaybook doctor: one line per check, and one fix line per problem. Read-only.
+
+import type { Home } from '@relaybook/core';
+import {
+  compareVersions,
+  cursorKey,
+  listJournal,
+  loadCursors,
+  lockState,
+  MIN_NODE,
+  MIN_SQLITE,
+  readJournalFile,
+  SCHEMA_VERSION,
+  sqliteInfo,
+  Store,
+  StoreError,
+} from '@relaybook/core';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import path from 'node:path';
+import type { Context } from './context.ts';
+import type { Output } from './commands.ts';
+import { EXIT, styleFor } from './io.ts';
+
+export type Level = 'ok' | 'warn' | 'fail';
+
+export interface Check {
+  name: string;
+  level: Level;
+  detail: string;
+  fix?: string;
+}
+
+export function checkNode(version: string = process.versions.node): Check {
+  return compareVersions(version, MIN_NODE) >= 0
+    ? { name: 'node', level: 'ok', detail: `Node ${version}` }
+    : {
+        name: 'node',
+        level: 'fail',
+        detail: `Node ${version} is older than ${MIN_NODE}.`,
+        fix: `Install Node ${MIN_NODE} or later.`,
+      };
+}
+
+export function checkSqlite(): Check {
+  try {
+    const info = sqliteInfo();
+    if (compareVersions(info.version, MIN_SQLITE) < 0)
+      return {
+        name: 'sqlite',
+        level: 'fail',
+        detail: `SQLite ${info.version} is older than ${MIN_SQLITE}.`,
+        fix: `Install Node ${MIN_NODE} or later.`,
+      };
+    if (!info.fts5)
+      return {
+        name: 'sqlite',
+        level: 'fail',
+        detail: `SQLite ${info.version} has no FTS5.`,
+        fix: 'Use an official Node build.',
+      };
+    return {
+      name: 'sqlite',
+      level: 'ok',
+      detail: `SQLite ${info.version} with FTS5 (node:sqlite ${info.className})`,
+    };
+  } catch (err) {
+    return {
+      name: 'sqlite',
+      level: 'fail',
+      detail: err instanceof StoreError ? err.message : 'node:sqlite could not be loaded.',
+      fix: `Install Node ${MIN_NODE} or later.`,
+    };
+  }
+}
+
+/** POSIX: the data folder and everything in it belong to this user, with no group or other bits. */
+export function checkModes(root: string): Check {
+  const loose: string[] = [];
+  const walk = (p: string): void => {
+    let st;
+    try {
+      st = statSync(p);
+    } catch {
+      return;
+    }
+    if ((st.mode & 0o077) !== 0) loose.push(path.relative(root, p) || '.');
+    if (st.isDirectory()) for (const name of readdirSync(p)) walk(path.join(p, name));
+  };
+  walk(root);
+  if (loose.length === 0)
+    return { name: 'permissions', level: 'ok', detail: 'Only you can read the data folder.' };
+  return {
+    name: 'permissions',
+    level: 'fail',
+    detail: `Others can read ${String(loose.length)} item(s) in the data folder, such as ${loose[0] ?? ''}.`,
+    fix: `Run: chmod -R go-rwx "${root}"`,
+  };
+}
+
+/** Well-known SIDs that may hold access to a user's files: SYSTEM and Administrators. */
+const TRUSTED_SIDS = new Set(['S-1-5-18', 'S-1-5-32-544']);
+
+export interface AclEntry {
+  sid: string;
+  allow: boolean;
+}
+
+/**
+ * Windows: reads the folder's ACL with PowerShell Get-Acl, as SIDs so the output
+ * doesn't depend on the system language. Read-only; it never changes the ACL.
+ */
+export function readAcl(dir: string): { user: string; entries: AclEntry[] } | null {
+  const script = [
+    '$ErrorActionPreference = "Stop"',
+    '$u = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value',
+    'Write-Output "user $u"',
+    '$acl = Get-Acl -LiteralPath $env:RELAYBOOK_ACL_PATH',
+    'foreach ($a in $acl.Access) {',
+    '  $sid = $a.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value',
+    '  Write-Output "$($a.AccessControlType) $sid"',
+    '}',
+  ].join('\n');
+  let out: string;
+  try {
+    out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+      encoding: 'utf8',
+      timeout: 15_000,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: { ...process.env, RELAYBOOK_ACL_PATH: dir },
+    });
+  } catch {
+    return null;
+  }
+  return parseAcl(out);
+}
+
+export function parseAcl(out: string): { user: string; entries: AclEntry[] } | null {
+  let user: string | null = null;
+  const entries: AclEntry[] = [];
+  for (const line of out.split(/\r?\n/)) {
+    const m = /^(user|Allow|Deny) (S-1-[0-9-]+)$/.exec(line.trim());
+    if (m?.[2] === undefined) continue;
+    if (m[1] === 'user') user = m[2];
+    else entries.push({ sid: m[2], allow: m[1] === 'Allow' });
+  }
+  return user === null ? null : { user, entries };
+}
+
+export function checkAcl(
+  dir: string,
+  read: (d: string) => ReturnType<typeof readAcl> = readAcl,
+): Check {
+  const acl = read(dir);
+  if (acl === null)
+    return {
+      name: 'permissions',
+      level: 'warn',
+      detail: 'Could not read the folder ACL with PowerShell.',
+      fix: `Check it by hand: Get-Acl "${dir}" | Format-List`,
+    };
+  const others = [
+    ...new Set(
+      acl.entries
+        .filter((e) => e.allow && e.sid !== acl.user && !TRUSTED_SIDS.has(e.sid))
+        .map((e) => e.sid),
+    ),
+  ];
+  if (others.length === 0)
+    return {
+      name: 'permissions',
+      level: 'ok',
+      detail: 'Only you, SYSTEM and Administrators can open the data folder.',
+    };
+  return {
+    name: 'permissions',
+    level: 'warn',
+    detail: `Other accounts can open the data folder: ${others.join(', ')}.`,
+    fix: "Move RELAYBOOK_HOME into your user profile, or remove those entries in the folder's Security settings.",
+  };
+}
+
+export function checkLock(home: Home): Check {
+  const state = lockState(home.lock);
+  if (state === 'free') return { name: 'lock', level: 'ok', detail: 'No writer is running.' };
+  if (state === 'held')
+    return { name: 'lock', level: 'ok', detail: 'A Relaybook writer is running now.' };
+  return {
+    name: 'lock',
+    level: 'warn',
+    detail: 'A writer stopped without releasing the lock.',
+    fix: 'The next `relaybook sync` takes it over. Nothing to do.',
+  };
+}
+
+export function checkJournal(home: Home): Check {
+  let files = 0;
+  let bad = 0;
+  for (const j of listJournal(home.journal)) {
+    files++;
+    bad += readJournalFile(j.file).bad;
+  }
+  if (bad === 0)
+    return {
+      name: 'journal',
+      level: 'ok',
+      detail: `${String(files)} session file(s), all readable.`,
+    };
+  return {
+    name: 'journal',
+    level: 'warn',
+    detail: `${String(bad)} journal line(s) can't be read; usually a write cut short by a crash.`,
+    fix: 'Nothing to do: unreadable lines are skipped, and the rest of each file is kept.',
+  };
+}
+
+export function checkCursors(home: Home, sources: readonly string[]): Check {
+  if (!existsSync(home.cursors))
+    return { name: 'cursors', level: 'ok', detail: 'No source read yet.' };
+  const cursors = loadCursors(home.cursors);
+  const known = new Set(sources.map(cursorKey));
+  const total = Object.keys(cursors).length;
+  const stale = Object.keys(cursors).filter((k) => !known.has(k)).length;
+  return {
+    name: 'cursors',
+    level: 'ok',
+    detail:
+      stale === 0
+        ? `${String(total)} source file(s) tracked.`
+        : `${String(total)} source file(s) tracked; ${String(stale)} no longer exist.`,
+  };
+}
+
+export function checkIndex(home: Home): Check {
+  if (!existsSync(home.index))
+    return {
+      name: 'index',
+      level: 'warn',
+      detail: 'There is no index yet.',
+      fix: 'Run `relaybook sync`.',
+    };
+  let store: Store;
+  try {
+    store = Store.open(home.index, { readOnly: true });
+  } catch (err) {
+    if (err instanceof StoreError)
+      return { name: 'index', level: 'fail', detail: err.message, fix: err.fix };
+    return {
+      name: 'index',
+      level: 'fail',
+      detail: 'The index could not be opened.',
+      fix: 'Run `relaybook rebuild`.',
+    };
+  }
+  try {
+    const behind: string[] = [];
+    const rows = store.db.prepare('SELECT tool, name, bytes FROM journal_files').all();
+    const indexed = new Map(
+      rows.map((r) => [`${String(r['tool'])}/${String(r['name'])}`, Number(r['bytes'])]),
+    );
+    for (const j of listJournal(home.journal)) {
+      const k = `${j.tool}/${path.basename(j.file)}`;
+      let size = 0;
+      try {
+        size = statSync(j.file).size;
+      } catch {
+        continue;
+      }
+      if ((indexed.get(k) ?? 0) < size) behind.push(k);
+    }
+    const s = store.stats();
+    if (behind.length > 0)
+      return {
+        name: 'index',
+        level: 'warn',
+        detail: `Schema ${String(SCHEMA_VERSION)}; ${String(behind.length)} journal file(s) aren't fully indexed.`,
+        fix: 'Run `relaybook sync`; it catches the index up.',
+      };
+    return {
+      name: 'index',
+      level: 'ok',
+      detail: `Schema ${String(s.schema)}, ${String(s.sessions)} session(s), level with the journal.`,
+    };
+  } finally {
+    store.close();
+  }
+}
+
+export function runDoctor(ctx: Context, platform: NodeJS.Platform = process.platform): Output {
+  const home = ctx.home;
+  const checks: Check[] = [checkNode(), checkSqlite()];
+  if (!existsSync(home.root)) {
+    checks.push({
+      name: 'data folder',
+      level: 'ok',
+      detail: `${home.root} doesn't exist yet; the first sync creates it.`,
+    });
+  } else {
+    checks.push(platform === 'win32' ? checkAcl(home.root) : checkModes(home.root));
+    checks.push(checkLock(home), checkJournal(home));
+    let sources: string[] = [];
+    try {
+      sources = ctx.adapters().flatMap((a) => a.discover().map((f) => f.path));
+    } catch {
+      // Discovery problems show up in sync.
+    }
+    checks.push(checkCursors(home, sources), checkIndex(home));
+  }
+  const s = styleFor(ctx.io);
+  const mark = { ok: s.green('ok  '), warn: s.yellow('warn'), fail: s.red('FAIL') };
+  const text: string[] = [];
+  for (const c of checks) {
+    text.push(`${mark[c.level]} ${c.name}: ${c.detail}`);
+    if (c.fix !== undefined) text.push(`     Fix: ${c.fix}`);
+  }
+  const failed = checks.some((c) => c.level === 'fail');
+  return {
+    json: { ok: !failed, home: home.root, checks },
+    text,
+    exit: failed ? EXIT.problems : EXIT.ok,
+  };
+}

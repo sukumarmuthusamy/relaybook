@@ -1,0 +1,258 @@
+import { acquireLock, homeAt, Store } from '@relaybook/core';
+import { spawnSync } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { parseAcl, checkAcl, checkModes, checkNode } from './doctor.ts';
+import { parseAsof, parseSince, projectLabel, shortSession } from './format.ts';
+import type { Io } from './io.ts';
+import { EXIT, printable, styleFor } from './io.ts';
+import { main } from './main.ts';
+
+const FIXTURE = path.join(import.meta.dirname, '../../adapters/fixtures/claude-code/2.1.318');
+const BIN = path.join(import.meta.dirname, 'bin.ts');
+const MAIN = '5959ae9d-0375-4871-b06c-8bbf10932000';
+
+let root: string;
+let env: NodeJS.ProcessEnv;
+beforeAll(() => {
+  root = mkdtempSync(path.join(tmpdir(), 'rb-cli-'));
+  cpSync(FIXTURE, path.join(root, 'claude'), { recursive: true });
+  env = {
+    RELAYBOOK_HOME: path.join(root, 'home'),
+    CLAUDE_CONFIG_DIR: path.join(root, 'claude'),
+    NO_COLOR: '1',
+    PATH: process.env['PATH'] ?? '',
+    SYSTEMROOT: process.env['SYSTEMROOT'] ?? '',
+  };
+});
+afterAll(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+interface Run {
+  code: number;
+  out: string;
+  err: string;
+}
+
+/** The fixture session's working folder, as the project id search compares. */
+const FIXTURE_CWD = 'C:\\work\\demo';
+
+async function run(args: string[], over: Partial<Io> = {}): Promise<Run> {
+  let out = '';
+  let err = '';
+  const io: Io = {
+    out: (t) => (out += t),
+    err: (t) => (err += t),
+    env,
+    cwd: root,
+    tty: false,
+    now: () => Date.UTC(2026, 10, 18),
+    ...over,
+  };
+  const code = await main(args, io);
+  return { code, out, err };
+}
+
+const json = (r: Run): Record<string, unknown> => JSON.parse(r.out) as Record<string, unknown>;
+
+describe('relaybook, in process', () => {
+  it('syncs the fixtures and reports per tool', async () => {
+    const r = await run(['sync', '--json']);
+    expect(r.code).toBe(EXIT.ok);
+    expect(json(r)).toMatchObject({
+      tools: { 'claude-code': { files: 3, events: 29, dropped: 1, errors: 0 } },
+    });
+    const text = await run(['sync']);
+    expect(text.out).toMatch(/^claude-code: 3 files, 0 changed, 0 new events/);
+  });
+
+  it('searches this project by default, and every project with --all', async () => {
+    const here = await run(['search', 'calc'], { cwd: FIXTURE_CWD });
+    expect(here.code).toBe(EXIT.ok);
+    expect(here.out).toContain('edited calc.js; ran 3 commands; 1 failed');
+    const elsewhere = await run(['search', 'calc']);
+    expect(elsewhere.out).toContain('No records found. Add --all to search every project.');
+    const all = json(await run(['search', 'calc', '--all', '--json', '--limit', '1']));
+    expect(all).toMatchObject({ scope: 'all', direct: true, terms: ['calc'] });
+    expect(all['hits']).toHaveLength(1);
+  });
+
+  it('says when nothing has the rare words', async () => {
+    const r = await run(['search', 'zeppelin', 'calc', '--all']);
+    expect(r.out.split('\n')[0]).toBe('No direct match: nothing in any project has "zeppelin".');
+  });
+
+  it('filters by tool, since and asof', async () => {
+    const hits = async (...a: string[]): Promise<number> =>
+      (json(await run(['search', 'calc', '--all', '--json', ...a]))['hits'] as unknown[]).length;
+    expect(await hits('--tool', 'claude-code')).toBe(2);
+    expect(await hits('--tool', 'codex')).toBe(0);
+    expect(await hits('--since', '2d')).toBe(2);
+    expect(await hits('--since', '2026-11-18')).toBe(0);
+    expect(await hits('--asof', '2026-11-16')).toBe(0);
+    expect(await hits('--asof', '2026-11-17')).toBe(2);
+  });
+
+  it('shows status and rebuilds', async () => {
+    const s = json(await run(['status', '--json']));
+    expect(s).toMatchObject({ journal: { sessions: 2 }, index: { sessions: 2 }, errorsLastDay: 0 });
+    const r = await run(['rebuild']);
+    expect(r.out).toMatch(/^Rebuilt the index from the journal: 29 events in \d+ ms\.\n$/);
+  });
+
+  it('runs every doctor check', async () => {
+    const d = json(await run(['doctor', '--json']));
+    const names = (d['checks'] as { name: string }[]).map((c) => c.name);
+    expect(names).toEqual(['node', 'sqlite', 'permissions', 'lock', 'journal', 'cursors', 'index']);
+  });
+
+  it('refuses a second writer with the busy exit code', async () => {
+    const lock = acquireLock(homeAt(path.join(root, 'home')).lock);
+    try {
+      const r = await run(['sync']);
+      expect(r.code).toBe(EXIT.busy);
+      expect(r.err).toContain('Another Relaybook command is writing');
+      expect(r.err).toContain('Fix: ');
+    } finally {
+      lock.release();
+    }
+  });
+
+  it('explains usage errors with a fix line', async () => {
+    for (const args of [
+      ['bogus'],
+      ['search'],
+      ['search', 'x', '--limit', '0'],
+      ['sync', '--nope'],
+    ]) {
+      const r = await run(args);
+      expect(r.code, args.join(' ')).toBe(EXIT.usage);
+      expect(r.err).toMatch(/^relaybook: .+\n {2}Fix: .+\n$/);
+    }
+    expect((await run([])).code).toBe(EXIT.usage);
+    expect((await run(['--help'])).out).toContain('Usage: relaybook <command>');
+    expect((await run(['search', '--help'])).code).toBe(EXIT.ok);
+    expect((await run(['--version'])).out).toBe('0.0.0\n');
+    const j = json(await run(['search', 'x', '--asof', 'yesterday', '--json']));
+    expect(j).toMatchObject({ error: { code: 'usage' } });
+  });
+
+  it('reports a missing index and a bad config with a fix', async () => {
+    const empty = { ...env, RELAYBOOK_HOME: path.join(root, 'empty') };
+    const r = await run(['search', 'x'], { env: empty });
+    expect(r.code).toBe(EXIT.error);
+    expect(r.err).toContain('Run `relaybook sync`');
+    const broken = path.join(root, 'broken');
+    mkdirSync(broken);
+    writeFileSync(path.join(broken, 'config.json'), '{ not json');
+    const c = await run(['status'], { env: { ...env, RELAYBOOK_HOME: broken } });
+    expect(c.code).toBe(EXIT.error);
+    expect(c.err).toContain('not valid JSON');
+    const rel = await run(['status'], { env: { ...env, RELAYBOOK_HOME: 'relative' } });
+    expect(rel.err).toContain('absolute path');
+  });
+
+  it("hides an unexpected error's message", async () => {
+    const home = homeAt(path.join(root, 'home'));
+    const store = Store.open(home.index);
+    store.db.exec('DROP TABLE passages_vocab');
+    store.close();
+    const r = await run(['search', 'calc', '--all']);
+    expect(r.code).toBe(EXIT.error);
+    expect(r.err).toMatch(/^relaybook: something went wrong \(\w+\)\./);
+    expect((await run(['rebuild'])).code).toBe(EXIT.ok);
+  });
+});
+
+describe('relaybook, as a child process', () => {
+  const spawn = (args: string[], extra: NodeJS.ProcessEnv = {}) =>
+    spawnSync(process.execPath, ['--conditions=source', BIN, ...args], {
+      env: { ...env, ...extra },
+      cwd: root,
+      encoding: 'utf8',
+      timeout: 60_000,
+    });
+
+  it('prints JSON on stdout and nothing on stderr', () => {
+    const r = spawn(['status', '--json']);
+    expect(r.status).toBe(0);
+    expect(r.stderr).toBe('');
+    expect(() => JSON.parse(r.stdout) as unknown).not.toThrow();
+  });
+
+  it('exits with the documented codes and no colour under NO_COLOR', () => {
+    expect(spawn(['bogus']).status).toBe(EXIT.usage);
+    const s = spawn(['search', 'calc', '--all']);
+    expect(s.status).toBe(EXIT.ok);
+    expect(s.stdout).toContain(MAIN.slice(0, 8));
+    // eslint-disable-next-line no-control-regex
+    expect(s.stdout).not.toMatch(/\u001b\[/);
+  });
+});
+
+describe('formatting', () => {
+  const now = Date.UTC(2026, 10, 18, 12);
+  it('reads --since and --asof', () => {
+    expect(parseSince('12h', now)).toBe(now - 12 * 3_600_000);
+    expect(parseSince('2w', now)).toBe(now - 14 * 86_400_000);
+    expect(parseSince('2026-10-01', now)).toBe(Date.UTC(2026, 9, 1));
+    expect(parseSince('2026-10-01T10:00:00Z', now)).toBe(Date.UTC(2026, 9, 1, 10));
+    expect(parseAsof('2026-10-01')).toBe(Date.UTC(2026, 9, 2) - 1);
+    for (const bad of ['7 days', '2026-02-30', '2026-13-01', '', '10y'])
+      expect(() => parseSince(bad, now), bad).toThrow(/doesn't understand/);
+  });
+
+  it('shortens ids and labels projects', () => {
+    expect(projectLabel('a'.repeat(40))).toBe('repo aaaaaaaa');
+    expect(projectLabel('/work/x')).toBe('/work/x');
+    expect(projectLabel(null)).toBe('(no project)');
+    expect(shortSession(`${MAIN}.agent-1`)).toBe('5959ae9d (subagent)');
+  });
+
+  it('strips control characters and colours only a terminal', () => {
+    expect(printable('a\u001b[31mb\u0007c\td')).toBe('a?[31mb?c\td');
+    const io = { env: {}, tty: true } as unknown as Io;
+    expect(styleFor(io).bold('x')).toBe('\u001b[1mx\u001b[22m');
+    expect(styleFor({ ...io, env: { NO_COLOR: '1' } }).bold('x')).toBe('x');
+    expect(styleFor({ ...io, tty: false }).bold('x')).toBe('x');
+  });
+});
+
+describe('doctor checks', () => {
+  it('compares the Node version', () => {
+    expect(checkNode('24.15.0').level).toBe('ok');
+    expect(checkNode('26.1.0').level).toBe('ok');
+    expect(checkNode('24.14.9')).toMatchObject({
+      level: 'fail',
+      fix: 'Install Node 24.15.0 or later.',
+    });
+  });
+
+  it('reads an ACL as SIDs and flags other accounts', () => {
+    const out =
+      'user S-1-5-21-1-2-3-1001\r\nAllow S-1-5-21-1-2-3-1001\r\nAllow S-1-5-18\r\nAllow S-1-5-32-544\r\n';
+    expect(parseAcl(out)?.entries).toHaveLength(3);
+    expect(parseAcl('nothing')).toBeNull();
+    expect(checkAcl('C:\\x', () => parseAcl(out)).level).toBe('ok');
+    const open = `${out}Allow S-1-1-0\r\nDeny S-1-5-7\r\n`;
+    expect(checkAcl('C:\\x', () => parseAcl(open))).toMatchObject({
+      level: 'warn',
+      detail: 'Other accounts can open the data folder: S-1-1-0.',
+    });
+    expect(checkAcl('C:\\x', () => null).level).toBe('warn');
+  });
+
+  it.skipIf(process.platform === 'win32')('flags group or other permission bits', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'rb-modes-'));
+    try {
+      expect(checkModes(dir).level).toBe('ok');
+      writeFileSync(path.join(dir, 'open.txt'), 'x', { mode: 0o644 });
+      expect(checkModes(dir)).toMatchObject({ level: 'fail' });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
