@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { RelayEvent } from '../events.ts';
 import { Store } from '../store/store.ts';
 import { SessionBuilder } from '../test-support/events.ts';
 import { fileHistory, recentSessions } from './file.ts';
@@ -79,6 +80,23 @@ afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+/**
+ * One session with one prompt per passage: for each [project, count, text], `count`
+ * prompts "text 0", "text 1" and so on, each a millisecond after the one before.
+ */
+function prompts(groups: readonly (readonly [string, number, string])[]): RelayEvent[] {
+  const out: RelayEvent[] = [];
+  let i = 0;
+  for (const [project, count, text] of groups)
+    for (let n = 0; n < count; n++, i++)
+      out.push(
+        ...new SessionBuilder(`s${String(i)}`, { project, at: T0 + i })
+          .start()
+          .prompt(`${text} ${String(n)}`).events,
+      );
+  return out;
+}
+
 describe('search', () => {
   it('stays in the current project by default', () => {
     const r = search(store, 'add function', { project: 'proj-a' });
@@ -127,6 +145,28 @@ describe('search', () => {
           `s${String(i)}`,
         ]);
       expect(search(s, 'zebra', { project: null }).hits).toEqual([]);
+    } finally {
+      s.close();
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps a common word when it is the only query word in the project', () => {
+    const d = mkdtempSync(path.join(tmpdir(), 'rb-common-'));
+    const s = Store.open(path.join(d, 'index.db'));
+    try {
+      // 40 passages: "react" is in 27 of them (more than 20%), "zustand" in 4, and
+      // proj-b has only "react".
+      s.indexEvents(
+        prompts([
+          ['proj-a', 21, 'react screen'],
+          ['proj-a', 4, 'react zustand store'],
+          ['proj-a', 13, 'build step'],
+          ['proj-b', 2, 'react form'],
+        ]),
+      );
+      const r = search(s, 'react zustand', { project: 'proj-b' });
+      expect(r.hits.map((h) => h.prompt).sort()).toEqual(['react form 0', 'react form 1']);
     } finally {
       s.close();
       rmSync(d, { recursive: true, force: true });

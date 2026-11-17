@@ -190,14 +190,14 @@ function rareTerms(ts: readonly string[], s: TermStats): string[] {
  * The terms the OR lanes search by. Those lanes rank every passage that has any of
  * their terms, so one term found nearly everywhere, such as "ts" from every .ts path,
  * makes them rank most of the index while adding little. Such terms are left out
- * when the query has others that some passage has. The all and phrase lanes keep
- * every term.
+ * when the query has others that some passage in scope has. A common term can be the
+ * only one the scope has, so `present` is the terms found in scope, not in the whole
+ * index. The all and phrase lanes keep every term.
  */
-function selectiveTerms(ts: readonly string[], s: TermStats): string[] {
-  const present = ts.filter((t) => (s.df.get(t) ?? 0) > 0);
+function selectiveTerms(ts: readonly string[], present: readonly string[], s: TermStats): string[] {
   const kept = present.filter((t) => (s.df.get(t) ?? 0) <= s.total * COMMON_SHARE);
   if (kept.length > 0) return kept;
-  return present.length > 0 ? present : [...ts];
+  return [...(present.length > 0 ? present : ts)];
 }
 
 export function search(store: Store, text: string, options: SearchOptions = {}): SearchResult {
@@ -206,11 +206,14 @@ export function search(store: Store, text: string, options: SearchOptions = {}):
   if (ts.length === 0) return { terms: ts, direct: false, missing: [], hits: [] };
   const f = filterOf(options);
   const stats = termStats(store, ts);
-  const some = selectiveTerms(ts, stats);
+  const df = (t: string): number => stats.df.get(t) ?? 0;
+  const inText = (q: string): string => ftsQuery('{body files}', q, f);
+  // The terms some passage in scope has. A term in no passage at all needs no query.
+  const found = ts.filter((t) => df(t) > 0 && exists(store, inText(allOf([t])), f));
+  const some = selectiveTerms(ts, found, stats);
 
   // Upper bounds on each lane's match, from the vocabulary: an AND or a phrase matches
   // at most its rarest term, an OR at most the sum, and either at most the project.
-  const df = (t: string): number => stats.df.get(t) ?? 0;
   const inScope = f.scope === null ? Infinity : docFrequency(store, f.scope);
   const andSize = Math.min(inScope, ...ts.map(df));
   const orSize = Math.min(
@@ -218,7 +221,6 @@ export function search(store: Store, text: string, options: SearchOptions = {}):
     some.reduce((n, t) => n + df(t), 0),
   );
   const rankLimit = options.rankLimit ?? RANK_LIMIT;
-  const inText = (q: string): string => ftsQuery('{body files}', q, f);
 
   const lanes = new Map<LaneName, Candidate[]>();
   lanes.set('all', lane(store, inText(allOf(ts)), f, andSize > rankLimit));
