@@ -48,17 +48,22 @@ The spike scripts and CI use `--ignore-scripts`. An end user's install of a pack
 
 ### Scale (`bench.ts`, two runs each, seeds 1 and 2)
 
-The corpus is synthetic text: 1,000,000 passages of 20 to 59 words from a skewed 20,000-word vocabulary. There are 200 queries per run: a third single terms, a third two-term AND, a third three-letter prefixes. Each query returns the top 20 by `bm25()` with a `snippet()`. "Insert" covers the first 100,000 rows in transactions of 1,000 and includes generating the text in JavaScript.
+The corpus is synthetic text: 1,000,000 passages of 20 to 59 words from a skewed 20,000-word vocabulary. There are 200 queries per run: a third single terms, a third two-term AND, a third three-letter prefixes. Each query returns the top 20 by `bm25()` with a `snippet()`. "Insert" covers the first 100,000 rows in transactions of 1,000 and includes generating the text in JavaScript. "Build" covers every passage plus the finishing steps: FTS5 `optimize` and `wal_checkpoint(TRUNCATE)`. "Finalize" is those two steps on their own.
 
-|                    | node:sqlite run 1 | node:sqlite run 2 | better-sqlite3 run 1 | better-sqlite3 run 2 |
-| ------------------ | ----------------- | ----------------- | -------------------- | -------------------- |
-| Module import, p50 | 6.7 ms            | 6.3 ms            | 61.4 ms              | 49.2 ms              |
-| Insert, rows/s     | 8,138             | 8,677             | 6,194                | 7,528                |
-| Build 1M passages  | 152 s             | 134 s             | 144 s                | 134 s                |
-| Query p50          | 31.8 ms           | 33.8 ms           | 7.8 ms               | 5.6 ms               |
-| Query p95          | 114 ms            | 163 ms            | 96 ms                | 83 ms                |
-| Query max          | 779 ms            | 809 ms            | 1,007 ms             | 1,057 ms             |
-| Database size      | 464 MiB           | 466 MiB           | 464 MiB              | 466 MiB              |
+|                    | node:sqlite seed 1 | node:sqlite seed 2 | better-sqlite3 seed 1 | better-sqlite3 seed 2 |
+| ------------------ | ------------------ | ------------------ | --------------------- | --------------------- |
+| Module import, p50 | 7.4 ms             | 5.2 ms             | 38.7 ms               | 37.8 ms               |
+| Insert, rows/s     | 9,369              | 11,326             | 9,590                 | 10,580                |
+| Build 1M passages  | 127 s              | 102 s              | 99 s                  | 105 s                 |
+| of which finalize  | 7.0 s              | 6.2 s              | 6.2 s                 | 6.7 s                 |
+| Query p50          | 23.8 ms            | 22.3 ms            | 4.7 ms                | 5.0 ms                |
+| Query p95          | 103 ms             | 105 ms             | 59 ms                 | 76 ms                 |
+| Query max          | 614 ms             | 640 ms             | 576 ms                | 570 ms                |
+| Database size      | 464 MiB            | 466 MiB            | 464 MiB               | 466 MiB               |
+
+Module import is the p50 of 20 runs after one warm-up.
+
+These runs replace an earlier pair whose build time stopped before the finishing steps. The earlier runs also had a busier machine, so every figure there was somewhat slower, but they showed the same gap between the drivers.
 
 Raw JSON is written to `bench/results/local/`, which is git-ignored. CI uploads the same JSON as artifacts.
 
@@ -72,11 +77,17 @@ Provisionally, **`node:sqlite`**, behind the small driver interface in `spikes/s
 
 - **Features:** it passes every probe, which is the bar the decision rule sets.
 - **No native module:** nothing to compile and no install script. The install note above shows the native path failing on a machine without a C++ toolchain, depending on how npm is invoked.
-- **Startup:** importing it costs about 7 ms against about 50 to 60 ms for `better-sqlite3`. That matters for hooks, which start a fresh process every time.
+- **Startup:** importing it costs about 5 to 7 ms against about 38 ms for `better-sqlite3`. That matters for hooks, which start a fresh process every time.
 
 ## Consequences
 
-- **Query latency at 1M passages is 4 to 6 times worse at p50** than `better-sqlite3` in this test, and somewhat worse at p95. We don't know the cause yet. It could be the older bundled SQLite (3.51.2 against 3.53.4) or the binding. The Node 26 cells in CI carry a newer bundled SQLite and should separate the two.
+- **Query latency at 1M passages is about 5 times worse at p50** than `better-sqlite3` in this test (22 to 24 ms against 5 ms), and worse at p95 (103 to 105 ms against 59 to 76 ms). That p95 is well over a 60 ms search target, and `better-sqlite3` only meets it on one of the two runs. We don't know the cause yet. Candidates:
+  - the older bundled SQLite (3.51.2 against 3.53.4)
+  - page cache and memory-map settings (`cache_size`, `mmap_size`), left at their defaults here
+  - the binding
+
+  The Node 26 cells in CI carry a newer bundled SQLite, and a run with tuned pragmas should separate these. Phase 1 has to measure its own search budget on a realistic store before this decision is final.
+
 - **Experimental API:** `node:sqlite` is experimental on Node 24, so its API could change in a minor release. The driver interface keeps the rest of the code away from it.
 - **Users see one stderr line** the first time a process loads it, unless the warning is turned off.
 - **`better-sqlite3` stays usable** through the same interface. Switching back is a driver change, not a store rewrite.
