@@ -128,6 +128,17 @@ export function eventId(tool: Tool, session: string, offset: number, ordinal: nu
     .slice(0, 32);
 }
 
+/**
+ * The stable id of an event that a source can record more than once, such as token
+ * usage repeated on every record of one message: tool, session and the source's own key.
+ */
+export function keyedEventId(tool: Tool, session: string, key: string): string {
+  return createHash('sha256')
+    .update(`${tool}\u0000${session}\u0000key\u0000${key}`)
+    .digest('hex')
+    .slice(0, 32);
+}
+
 export function isTool(value: unknown): value is Tool {
   return typeof value === 'string' && (TOOLS as readonly string[]).includes(value);
 }

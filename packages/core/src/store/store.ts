@@ -444,6 +444,10 @@ export class Store {
       .map((r) => str(r['session']));
   }
 
+  hasEvent(id: string): boolean {
+    return this.db.prepare('SELECT 1 AS x FROM events WHERE id = ?').get(id) !== undefined;
+  }
+
   hasSession(tool: Tool, session: string): boolean {
     return (
       this.db

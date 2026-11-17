@@ -1,5 +1,6 @@
 export const VERSION = '0.0.0';
 
+export * from './adapter.ts';
 export * from './config.ts';
 export * from './cursors.ts';
 export * from './events.ts';
@@ -22,3 +23,4 @@ export * from './store/store.ts';
 export * from './search/file.ts';
 export * from './search/query.ts';
 export * from './search/search.ts';
+export * from './sync.ts';

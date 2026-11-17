@@ -1,9 +1,9 @@
 // Disk test: ingest transcripts with planted secrets, then read every file under the
 // data folder. No secret, and no 8-character piece of one, may be found.
 //
-// The ingest here is a minimal stand-in for the Claude Code adapter (which reads the
-// same records). It makes every event kind, and goes through the real cursor, masker,
-// journal, log and tombstone code. The index joins this test when it exists.
+// The adapter here is a minimal stand-in for the Claude Code adapter (which reads the
+// same records) that makes every event kind. Everything else is the real sync: cursors,
+// masker, journal, index, log and tombstones.
 
 import {
   appendFileSync,
@@ -20,12 +20,14 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { cursorKey, loadCursors, readNewLines, saveCursors } from '../cursors.ts';
+import type { Adapter, ParseResult, SourceFile } from '../adapter.ts';
 import { EVENT_KINDS, eventId, type RelayEvent } from '../events.ts';
-import { ensureHome, homeAt, type Home } from '../home.ts';
-import { appendEvents, journalFile, listJournal, readJournalFile } from '../journal.ts';
+import { homeAt } from '../home.ts';
+import { journalFile, listJournal, readJournalFile } from '../journal.ts';
 import { Logger } from '../log.ts';
 import { Tombstones } from '../offrecord.ts';
+import { Store } from '../store/store.ts';
+import { sync } from '../sync.ts';
 import { Masker } from './masker.ts';
 import { positives, type Positive } from './test-support/corpus.ts';
 import { expand, seededRng } from './test-support/template.ts';
@@ -123,67 +125,55 @@ function eventsOf(record: unknown, offset: number, parent: string | null): Relay
   return out;
 }
 
-interface Sync {
-  home: Home;
-  masker: Masker;
-  log: Logger;
-  tombstones: Tombstones;
+/**
+ * A stand-in adapter over the source folder: transcripts in any folder, subagents in
+ * <session>/subagents/agent-<id>.jsonl, read subagents first, as an adapter that walks
+ * folders depth first would.
+ */
+function standIn(source: string): Adapter {
+  return {
+    tool: TOOL,
+    discover: (): SourceFile[] =>
+      walk(source)
+        .filter((f) => f.endsWith('.jsonl'))
+        .sort(
+          (a, b) =>
+            Number(b.includes('subagents')) - Number(a.includes('subagents')) || a.localeCompare(b),
+        )
+        .map((file) => {
+          const stem = path.basename(file, '.jsonl');
+          if (path.basename(path.dirname(file)) !== 'subagents')
+            return { path: file, session: stem, parent: null };
+          const parent = path.basename(path.dirname(path.dirname(file)));
+          return {
+            path: file,
+            session: `${parent}.${stem}`,
+            parent,
+          };
+        }),
+    parse: (lines, ctx): ParseResult => {
+      const events: RelayEvent[] = [];
+      for (const l of lines) {
+        let record: unknown;
+        try {
+          record = JSON.parse(l.text);
+        } catch {
+          continue;
+        }
+        events.push(...eventsOf(record, l.offset, ctx.parent));
+      }
+      return { events, holdFrom: null, bad: 0, skipped: 0, unknown: 0 };
+    },
+  };
 }
 
-/** What a sync does with one session's new events: admit them, mask them, write them. */
-function store(s: Sync, session: string, parent: string | null, events: RelayEvent[]): void {
-  if (!s.tombstones.admit(s.home.journal, TOOL, session, parent, events)) {
-    s.log.info('ingest.dropped', { session });
-    return;
-  }
-  appendEvents(
-    s.home.journal,
-    TOOL,
-    session,
-    events.map((e) => s.masker.maskEvent(e)),
-  );
-  // The working folder is free text: the log must drop it.
-  s.log.info('ingest.session', {
-    session,
-    events: events.length,
-    where: events[0]?.project ?? null,
-  });
-}
-
-/** Subagent transcripts first, as an adapter that walks folders depth first would. */
-const order = (a: string, b: string): number =>
-  Number(b.includes('subagents')) - Number(a.includes('subagents')) || a.localeCompare(b);
-
-function ingest(s: Sync, source: string): void {
-  const cursors = loadCursors(s.home.cursors);
-  for (const file of walk(source)
-    .filter((f) => f.endsWith('.jsonl'))
-    .sort(order)) {
-    const key = cursorKey(file);
-    const read = readNewLines(file, cursors[key]);
-    // <session>/subagents/agent-<id>.jsonl: the adapter knows the parent from the folder.
-    const parent =
-      path.basename(path.dirname(file)) === 'subagents'
-        ? path.basename(path.dirname(path.dirname(file)))
-        : null;
-    const bySession = new Map<string, RelayEvent[]>();
-    for (const line of read.lines) {
-      let record: unknown;
-      try {
-        record = JSON.parse(line.text);
-      } catch {
-        continue;
-      }
-      for (const e of eventsOf(record, line.offset, parent)) {
-        const list = bySession.get(e.session) ?? [];
-        list.push(e);
-        bySession.set(e.session, list);
-      }
-    }
-    for (const [session, events] of bySession) store(s, session, parent, events);
-    cursors[key] = read.cursor;
-  }
-  saveCursors(s.home.cursors, cursors);
+/** An adapter whose one file gives a session with a secret in every field. */
+function everyFieldAdapter(file: string, p: readonly Positive[]): Adapter {
+  return {
+    tool: 'manual',
+    discover: () => [{ path: file, session: 'every-field', parent: null }],
+    parse: () => ({ events: everyField(p), holdFrom: null, bad: 0, skipped: 0, unknown: 0 }),
+  };
 }
 
 /** A session with a planted secret in every text field of every event kind. */
@@ -192,9 +182,9 @@ function everyField(p: readonly Positive[]): RelayEvent[] {
   const session = 'every-field';
   const base = (n: number) => ({
     v: 1 as const,
-    id: eventId(TOOL, session, n, 0),
+    id: eventId('manual', session, n, 0),
     session,
-    tool: TOOL,
+    tool: 'manual' as const,
     project: t(n),
     at: 1,
     maskVersion: 0,
@@ -280,25 +270,28 @@ describe('no secret reaches disk', () => {
       ...fields.map((p) => p.text),
     ].join('\n');
 
-    ensureHome(home);
     const masker = new Masker();
-    const s: Sync = {
-      home,
-      masker,
-      log: new Logger({
-        dir: home.logs,
-        maxBytes: 1_048_576,
-        keep: 2,
-        mask: (t) => masker.mask(t),
-      }),
-      tombstones: new Tombstones(home.tombstones),
+    const log = new Logger({
+      dir: home.logs,
+      maxBytes: 1_048_576,
+      keep: 2,
+      mask: (t) => masker.mask(t),
+    });
+    const fieldsFile = path.join(root, 'every-field.jsonl');
+    writeFileSync(fieldsFile, '{}\n');
+    const run = (): void => {
+      sync({
+        home,
+        adapters: [standIn(source), everyFieldAdapter(fieldsFile, fields)],
+        masker,
+        log,
+      });
     };
     // The subagent is read before its parent, so it's written, then removed with it.
-    ingest(s, source);
+    run();
     childAfterFirstSync = existsSync(journalFile(home.journal, TOOL, offChild));
-    store(s, 'every-field', null, everyField(fields));
     // A second sync reads nothing new and must not add anything either.
-    ingest(s, source);
+    run();
     // A subagent that turns up after its parent went off the record stays out.
     mkdirSync(path.dirname(lateChildFile), { recursive: true });
     writeFileSync(
@@ -314,10 +307,10 @@ describe('no secret reaches disk', () => {
       offChildFile,
       `${line(OFF_RECORD_SESSION, AGENT, offRecordSecrets[1] ?? '', 2)}\n`,
     );
-    ingest(s, source);
+    run();
     // So does everything, when the cursors are lost and every file is read again.
     rmSync(home.cursors);
-    ingest({ ...s, tombstones: new Tombstones(home.tombstones) }, source);
+    run();
   });
 
   afterAll(() => {
@@ -340,7 +333,9 @@ describe('no secret reaches disk', () => {
       events(`${MAIN_SESSION}.agent-${AGENT}`).find((e) => e.kind === 'session.start'),
     ).toMatchObject({ parent: MAIN_SESSION });
     expect(unique(events('planted-secrets'))).toBe(planted.length + 1);
-    expect(unique(events('every-field'))).toBe(EVENT_KINDS.length);
+    expect(unique(readJournalFile(journalFile(home.journal, 'manual', 'every-field')).events)).toBe(
+      EVENT_KINDS.length,
+    );
   });
 
   it('wrote every event kind to the journal', () => {
@@ -362,6 +357,21 @@ describe('no secret reaches disk', () => {
     expect(t.has(TOOL, MAIN_SESSION)).toBe(false);
   });
 
+  it('indexed what the journal has, and nothing off the record', () => {
+    const store = Store.open(home.index, { readOnly: true });
+    try {
+      for (const s of [OFF_RECORD_SESSION, offChild, lateChild])
+        expect(store.hasSession(TOOL, s), s).toBe(false);
+      expect(store.hasSession(TOOL, MAIN_SESSION)).toBe(true);
+      const journaled = new Set(
+        listJournal(home.journal).flatMap((j) => readJournalFile(j.file).events.map((e) => e.id)),
+      );
+      expect(store.stats().events).toBe(journaled.size);
+    } finally {
+      store.close();
+    }
+  });
+
   it('left no secret or piece of one in any file', () => {
     const secrets = [
       fixtureKey,
@@ -374,7 +384,7 @@ describe('no secret reaches disk', () => {
     for (const s of secrets) around = around.split(s).join('\n');
     const files = walk(home.root);
     expect(files.map((f) => path.relative(home.root, f).split(path.sep)[0]).sort()).toEqual(
-      expect.arrayContaining(['cursors.json', 'journal', 'logs', 'tombstones.jsonl']),
+      expect.arrayContaining(['cursors.json', 'index.db', 'journal', 'logs', 'tombstones.jsonl']),
     );
     const leaks: string[] = [];
     const grams = (text: string): Set<string> => {

@@ -13,7 +13,11 @@ export const MAX_BODY = 64_000;
 export const MAX_PROMPT = 300;
 /** Edited files listed per passage. */
 export const MAX_FILES = 50;
-/** Appended by adapters to a tool call's summary when the tool reported a failure. */
+/**
+ * Appended by adapters to a tool call's summary when the tool reported a failure. A
+ * passage counts failures from these only, so a failed command (a tool call and a
+ * command event) counts once.
+ */
 export const FAILED_SUFFIX = ' (failed)';
 
 export interface PassageState {
@@ -96,7 +100,6 @@ export function fold(
     case 'command':
       p.commands++;
       if (event.isTest) p.tests++;
-      if (event.exit !== null && event.exit !== 0) p.failed++;
       addBody(p, event.cmd);
       break;
     case 'session.start':
