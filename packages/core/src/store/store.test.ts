@@ -37,7 +37,16 @@ function write(b: SessionBuilder, from = 0): void {
 function snapshot(store: Store): unknown {
   const db = store.db;
   return {
-    sessions: db.prepare('SELECT * FROM sessions ORDER BY tool, session').all(),
+    // Seqs depend on read order too, so the session row's seqs are compared as event ids.
+    sessions: db
+      .prepare(
+        'SELECT tool, session, project, cwd, model, branch, parent, first_at, last_at, events, ' +
+          'stop_reason, stop_at, stop_source, ' +
+          '(SELECT id FROM events WHERE seq = s.stop_seq) AS stop_id, ' +
+          '(SELECT id FROM events WHERE seq = s.last_prompt_seq) AS last_prompt_id ' +
+          'FROM sessions s ORDER BY tool, session',
+      )
+      .all(),
     events: db
       .prepare('SELECT id, kind, tool, session, project, at, path, payload FROM events ORDER BY id')
       .all(),
@@ -134,6 +143,58 @@ describe('migrations', () => {
       expect(schemaVersion(db)).toBe(SCHEMA_VERSION);
       db.close();
     }
+  });
+
+  it('fills the version 3 session columns from a version 2 index', () => {
+    const db = openDb(':memory:');
+    migrate(db, MIGRATIONS.slice(0, 2));
+    const ins = db.prepare(
+      'INSERT INTO events (seq, id, kind, tool, session, project, at, path, payload) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)',
+    );
+    ins.run(1, 'a'.repeat(32), 'prompt', 'codex', 's1', 'p', 10, '{"text":"one"}');
+    ins.run(
+      2,
+      'b'.repeat(32),
+      'stop',
+      'codex',
+      's1',
+      'p',
+      20,
+      '{"reason":"limit","detail":null,"resetsAt":null}',
+    );
+    ins.run(3, 'c'.repeat(32), 'prompt', 'codex', 's1', 'p', 30, '{"text":"two"}');
+    ins.run(4, 'd'.repeat(32), 'prompt', 'codex', 's2', 'p', 40, '{"text":"three"}');
+    db.prepare(
+      'INSERT INTO sessions (tool, session, project, first_at, last_at, events) VALUES (?, ?, ?, ?, ?, ?)',
+    ).run('codex', 's1', 'p', 10, 30, 3);
+    db.prepare(
+      'INSERT INTO sessions (tool, session, project, first_at, last_at, events) VALUES (?, ?, ?, ?, ?, ?)',
+    ).run('codex', 's2', 'p', 40, 40, 1);
+    expect(migrate(db)).toEqual([3]);
+    const rows = db
+      .prepare(
+        'SELECT session, stop_reason, stop_at, stop_source, stop_seq, last_prompt_seq FROM sessions ORDER BY session',
+      )
+      .all();
+    expect(rows).toEqual([
+      {
+        session: 's1',
+        stop_reason: 'limit',
+        stop_at: 20,
+        stop_source: null,
+        stop_seq: 2,
+        last_prompt_seq: 3,
+      },
+      {
+        session: 's2',
+        stop_reason: null,
+        stop_at: null,
+        stop_source: null,
+        stop_seq: null,
+        last_prompt_seq: 4,
+      },
+    ]);
+    db.close();
   });
 
   it('rolls a failed migration back to the version before it', () => {
@@ -254,7 +315,8 @@ describe('Store', () => {
     const child = new SessionBuilder('sess-a.agent-1').start('sess-a').prompt('list files');
     const other = new SessionBuilder('sess-b', { project: 'proj-b', tool: 'manual' })
       .start()
-      .prompt('reply about something else');
+      .prompt('reply about something else')
+      .stop('user', 'hook:SessionEnd');
     return [a, child, other];
   }
 
@@ -290,6 +352,31 @@ describe('Store', () => {
     expect(inc.hasSession('claude-code', 'sess-a')).toBe(true);
     inc.close();
     full.close();
+  });
+
+  it('keeps the newest stop and prompt on the session row', () => {
+    const b = new SessionBuilder('s-stop').start().prompt('one').stop('limit', 'hook:StopFailure');
+    write(b);
+    const s = Store.open(indexFile());
+    s.catchUp(journal);
+    const row = (): unknown =>
+      s.db
+        .prepare(
+          'SELECT stop_reason, stop_source, stop_seq, last_prompt_seq FROM sessions WHERE session = ?',
+        )
+        .get('s-stop');
+    expect(row()).toMatchObject({ stop_reason: 'limit', stop_source: 'hook:StopFailure' });
+    const before = row() as { stop_seq: number; last_prompt_seq: number };
+    expect(before.stop_seq).toBeGreaterThan(before.last_prompt_seq);
+    // The session went on after the stop: the newer prompt is after the stop's seq.
+    const n = b.events.length;
+    b.prompt('two');
+    write(b, n);
+    s.indexSessionJournal(journal, b.tool, b.session);
+    const after = row() as { stop_seq: number; last_prompt_seq: number; stop_reason: string };
+    expect(after.stop_reason).toBe('limit');
+    expect(after.last_prompt_seq).toBeGreaterThan(after.stop_seq);
+    s.close();
   });
 
   it('indexes a line written twice once', () => {

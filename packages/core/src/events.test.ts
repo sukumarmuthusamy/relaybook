@@ -20,7 +20,7 @@ const samples: RelayEvent[] = [
   { ...base, kind: 'file.edit', path: 'C:\\work\\demo\\a.ts', op: 'edit', reverted: false },
   { ...base, kind: 'command', cmd: 'npm test', exit: null, isTest: true },
   { ...base, kind: 'usage', inputTokens: 10, outputTokens: null, costUsd: null },
-  { ...base, kind: 'stop', reason: 'unknown', detail: null, resetsAt: null },
+  { ...base, kind: 'stop', reason: 'unknown', detail: null, resetsAt: null, source: null },
 ];
 
 describe('eventId', () => {
@@ -55,6 +55,13 @@ describe('parseEvent', () => {
     expect(parseEvent(JSON.parse(JSON.stringify(event)))).toEqual(event);
   });
 
+  it('reads a stop written before it had a source', () => {
+    const old: Record<string, unknown> = { ...samples[7] };
+    delete old['source'];
+    expect(parseEvent(old)).toEqual({ ...old, source: null });
+    expect(parseEvent({ ...old, source: 'hook:Stop' })).toMatchObject({ source: 'hook:Stop' });
+  });
+
   it('drops unknown fields', () => {
     const parsed = parseEvent({ ...samples[1], extra: 'x' });
     expect(parsed).not.toBeNull();
@@ -77,6 +84,8 @@ describe('parseEvent', () => {
     ['a non-integer exit code', { ...samples[5], exit: 1.5 }],
     ['a cost estimate', { ...samples[6], costUsd: 0.5 }],
     ['an unknown stop reason', { ...samples[7], reason: 'crash' }],
+    ['a stop source that is free text', { ...samples[7], source: 'the user said stop' }],
+    ['a stop source that is not a string', { ...samples[7], source: 1 }],
     ['a missing parent', { ...samples[0], parent: undefined }],
   ])('rejects %s', (_label, value) => {
     expect(parseEvent(value)).toBeNull();
@@ -128,6 +137,7 @@ describe('mapText', () => {
       reason: 'user',
       detail: null,
       resetsAt: null,
+      source: null,
     };
     const e = mapText(stop, (s) => `<${s}>`);
     expect(e).toEqual(stop);

@@ -120,7 +120,14 @@ function eventsOf(record: unknown, offset: number, parent: string | null): Relay
   }
   const stop = str(message['stop_reason']);
   if (stop === 'end_turn') {
-    out.push({ ...base(), kind: 'stop', reason: 'done', detail: stop, resetsAt: null });
+    out.push({
+      ...base(),
+      kind: 'stop',
+      reason: 'done',
+      detail: stop,
+      resetsAt: null,
+      source: null,
+    });
   }
   return out;
 }
@@ -197,7 +204,7 @@ function everyField(p: readonly Positive[]): RelayEvent[] {
     { ...base(4), kind: 'file.edit', path: t(17), op: 'edit', reverted: false },
     { ...base(5), kind: 'command', cmd: t(18), exit: 1, isTest: true },
     { ...base(6), kind: 'usage', inputTokens: 1, outputTokens: 2, costUsd: null },
-    { ...base(7), kind: 'stop', reason: 'error', detail: t(19), resetsAt: null },
+    { ...base(7), kind: 'stop', reason: 'error', detail: t(19), resetsAt: null, source: null },
   ];
 }
 

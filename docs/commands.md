@@ -103,7 +103,7 @@ ok   sqlite: SQLite 3.51.2 with FTS5 (node:sqlite DatabaseSync)
 ok   lock: No writer is running.
 ok   journal: 2 session file(s), all readable.
 ok   cursors: 3 source file(s) tracked.
-ok   index: Schema 2, 2 session(s), level with the journal.
+ok   index: Schema 3, 2 session(s), level with the journal.
 ```
 
 That run was on a machine with an old Node, which is why the first check fails. The permissions line, left out here, warned that other accounts could open the data folder, because the example used a temp folder. On Linux and macOS the check looks for group or other permission bits. On Windows it reads the folder's access list and flags any account other than you, SYSTEM and Administrators.

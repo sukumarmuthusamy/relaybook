@@ -144,7 +144,16 @@ function snapshot(home: Home): unknown {
     const db = store.db;
     const queries = ['calc', 'add function', 'files directory', 'exit code', 'ok', 'calc.js'];
     return {
-      sessions: db.prepare('SELECT * FROM sessions ORDER BY tool, session').all(),
+      // Seqs depend on the order things were read in, so they're compared as event ids.
+      sessions: db
+        .prepare(
+          'SELECT tool, session, project, cwd, model, branch, parent, first_at, last_at, events, ' +
+            'stop_reason, stop_at, stop_source, ' +
+            '(SELECT id FROM events WHERE seq = s.stop_seq) AS stop_id, ' +
+            '(SELECT id FROM events WHERE seq = s.last_prompt_seq) AS last_prompt_id ' +
+            'FROM sessions s ORDER BY tool, session',
+        )
+        .all(),
       events: db
         .prepare(
           'SELECT id, kind, tool, session, project, at, path, payload FROM events ORDER BY id',

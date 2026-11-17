@@ -93,6 +93,11 @@ export interface Stop extends EventBase {
   reason: StopReason;
   detail: string | null;
   resetsAt: number | null;
+  /**
+   * Where the reason came from, such as `hook:Stop`: a short label, never free text.
+   * Null when the source didn't say. Journal lines written before this field read as null.
+   */
+  source: string | null;
 }
 
 export type RelayEvent =
@@ -155,6 +160,8 @@ const isNullableCount = (v: unknown): v is number | null => v === null || isCoun
 const isNullableInt = (v: unknown): v is number | null => v === null || Number.isSafeInteger(v);
 
 const ID = /^[0-9a-f]{32}$/;
+/** A stop event's source label, such as `hook:Stop` or `codex:token_count`. */
+export const STOP_SOURCE = /^[a-z][a-z0-9:._-]{0,63}$/i;
 
 function baseOf(o: Fields): EventBase | null {
   const { v, id, session, tool, project, at, maskVersion } = o;
@@ -217,9 +224,11 @@ export function parseEvent(value: unknown): RelayEvent | null {
     }
     case 'stop': {
       const { reason, detail, resetsAt } = o;
+      const source = o['source'] ?? null;
       if (!(STOP_REASONS as readonly unknown[]).includes(reason)) return null;
       if (!isNullableString(detail) || !isNullableCount(resetsAt)) return null;
-      return { ...base, kind: 'stop', reason: reason as StopReason, detail, resetsAt };
+      if (!isNullableString(source) || (source !== null && !STOP_SOURCE.test(source))) return null;
+      return { ...base, kind: 'stop', reason: reason as StopReason, detail, resetsAt, source };
     }
     default:
       return null;
@@ -254,7 +263,7 @@ export function mapText<E extends RelayEvent>(event: E, fn: (text: string) => st
       out = { ...e, project, cmd: fn(e.cmd) };
       break;
     case 'stop':
-      out = { ...e, project, detail: n(e.detail) };
+      out = { ...e, project, detail: n(e.detail), source: n(e.source) };
       break;
     case 'usage':
       out = { ...e, project };

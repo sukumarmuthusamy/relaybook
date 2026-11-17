@@ -225,9 +225,38 @@ INSERT INTO meta (key, value) VALUES ('clean', '0')
   ON CONFLICT (key) DO UPDATE SET value = excluded.value;
 `;
 
+// Version 3 keeps what a handoff needs on the session row, so building one reads a row
+// instead of scanning the session's events: the newest stop (its reason, time, source
+// label and seq) and the seq of the newest prompt. A stop older than the newest prompt
+// means the session went on after it. The index on (project, last_at) lists a
+// project's sessions newest first. Existing rows are filled from their events here.
+const V3 = `
+ALTER TABLE sessions ADD COLUMN stop_reason TEXT;
+ALTER TABLE sessions ADD COLUMN stop_at INTEGER;
+ALTER TABLE sessions ADD COLUMN stop_source TEXT;
+ALTER TABLE sessions ADD COLUMN stop_seq INTEGER;
+ALTER TABLE sessions ADD COLUMN last_prompt_seq INTEGER;
+CREATE INDEX sessions_project ON sessions (project, last_at);
+
+UPDATE sessions SET last_prompt_seq = (
+  SELECT max(e.seq) FROM events e
+  WHERE e.tool = sessions.tool AND e.session = sessions.session AND e.kind = 'prompt'
+);
+UPDATE sessions SET stop_seq = (
+  SELECT max(e.seq) FROM events e
+  WHERE e.tool = sessions.tool AND e.session = sessions.session AND e.kind = 'stop'
+);
+UPDATE sessions SET
+  stop_reason = (SELECT json_extract(e.payload, '$.reason') FROM events e WHERE e.seq = sessions.stop_seq),
+  stop_at = (SELECT e.at FROM events e WHERE e.seq = sessions.stop_seq),
+  stop_source = (SELECT json_extract(e.payload, '$.source') FROM events e WHERE e.seq = sessions.stop_seq)
+WHERE stop_seq IS NOT NULL;
+`;
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: 'initial', sql: V1 },
   { version: 2, name: 'scope in the full-text index', sql: V2 },
+  { version: 3, name: 'stop and newest prompt on the session row', sql: V3 },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

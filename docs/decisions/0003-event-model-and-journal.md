@@ -21,7 +21,7 @@ Relaybook needs one shape it can search, mask and hand over between tools. It al
 | `file.edit`       | `path`, `op` (`create`, `edit` or `delete`), `reverted`                  |
 | `command`         | `cmd`, `exit` (null when the tool doesn't record it), `isTest`           |
 | `usage`           | `inputTokens`, `outputTokens`, `costUsd` (always null for now)           |
-| `stop`            | `reason`, `detail`, `resetsAt`                                           |
+| `stop`            | `reason`, `detail`, `resetsAt`, `source` (a short label, or null)        |
 
 Every event has `v`, `id`, `session`, `tool`, `project`, `at` (ms, UTC) and `maskVersion`. A tool's output is never an event. See [privacy.md](../privacy.md).
 

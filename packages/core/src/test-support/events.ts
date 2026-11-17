@@ -68,6 +68,13 @@ export class SessionBuilder {
     this.add('command', { cmd, exit, isTest });
     return this;
   }
+  stop(
+    reason: Extract<RelayEvent, { kind: 'stop' }>['reason'] = 'unknown',
+    source: string | null = null,
+  ): this {
+    this.add('stop', { reason, detail: null, resetsAt: null, source });
+    return this;
+  }
   usage(): this {
     this.add('usage', { inputTokens: 10, outputTokens: 20, costUsd: null });
     return this;

@@ -297,6 +297,8 @@ export class Store {
     let firstAt = Number.MAX_SAFE_INTEGER;
     let lastAt = 0;
     let start: Extract<RelayEvent, { kind: 'session.start' }> | null = null;
+    let stop: { event: Extract<RelayEvent, { kind: 'stop' }>; seq: number } | null = null;
+    let lastPromptSeq: number | null = null;
     let project: string | null = null;
 
     for (const e of events) {
@@ -321,6 +323,8 @@ export class Store {
       lastAt = Math.max(lastAt, e.at);
       project ??= e.project;
       if (e.kind === 'session.start') start = e;
+      else if (e.kind === 'stop') stop = { event: e, seq };
+      else if (e.kind === 'prompt') lastPromptSeq = seq;
       if (e.kind === 'file.edit') insertFile.run(pathKey(e.path, this.platform), seq);
       const next = fold(open, e, seq);
       if (next === null) continue;
@@ -375,6 +379,17 @@ export class Store {
       db.prepare(
         'UPDATE sessions SET cwd = ?, model = ?, branch = ?, parent = ?, project = coalesce(?, project) WHERE tool = ? AND session = ?',
       ).run(start.cwd, start.model, start.branch, start.parent, start.project, tool, session);
+    }
+    if (lastPromptSeq !== null) {
+      db.prepare(
+        'UPDATE sessions SET last_prompt_seq = max(coalesce(last_prompt_seq, 0), ?) WHERE tool = ? AND session = ?',
+      ).run(lastPromptSeq, tool, session);
+    }
+    if (stop !== null) {
+      db.prepare(
+        'UPDATE sessions SET stop_reason = ?, stop_at = ?, stop_source = ?, stop_seq = ? ' +
+          'WHERE tool = ? AND session = ? AND coalesce(stop_seq, 0) < ?',
+      ).run(stop.event.reason, stop.event.at, stop.event.source, stop.seq, tool, session, stop.seq);
     }
   }
 
