@@ -173,6 +173,53 @@ describe('search', () => {
     }
   });
 
+  it('names a common word that nothing in the project has', () => {
+    const d = mkdtempSync(path.join(tmpdir(), 'rb-direct-'));
+    const s = Store.open(path.join(d, 'index.db'));
+    try {
+      // "token" is in 10 of 41 passages, all in proj-a; proj-b has only "parser".
+      s.indexEvents(
+        prompts([
+          ['proj-a', 10, 'token refresh'],
+          ['proj-a', 30, 'build step'],
+          ['proj-b', 1, 'parser fix'],
+        ]),
+      );
+      const r = search(s, 'token parser', { project: 'proj-b' });
+      expect(r).toMatchObject({ direct: false, missing: ['token'] });
+      expect(r.hits.map((h) => h.prompt)).toEqual(['parser fix 0']);
+      // In every project, "token" is somewhere and common, so the rare word decides.
+      expect(search(s, 'token parser', { allProjects: true })).toMatchObject({
+        direct: true,
+        missing: [],
+      });
+    } finally {
+      s.close();
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  it('is not a direct match when common words are never together', () => {
+    const d = mkdtempSync(path.join(tmpdir(), 'rb-direct-'));
+    const s = Store.open(path.join(d, 'index.db'));
+    try {
+      s.indexEvents(
+        prompts([
+          ['proj-a', 10, 'alpha one'],
+          ['proj-a', 10, 'beta two'],
+        ]),
+      );
+      expect(search(s, 'alpha beta', { project: 'proj-a' })).toMatchObject({
+        direct: false,
+        missing: [],
+      });
+      expect(search(s, 'alpha one', { project: 'proj-a' }).direct).toBe(true);
+    } finally {
+      s.close();
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+
   it('matches edited file paths', () => {
     const r = search(store, 'parser.ts', { project: 'proj-a' });
     expect(r.hits[0]?.session).toBe('sess-b');

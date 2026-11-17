@@ -56,9 +56,12 @@ export interface SearchHit {
 
 export interface SearchResult {
   terms: string[];
-  /** False when no passage in scope has all of the query's rare terms. */
+  /**
+   * True when a passage in scope has every query term, or, when some terms are rare,
+   * every rare one while each other term is somewhere in scope.
+   */
   direct: boolean;
-  /** Rare terms that no passage in scope has. */
+  /** Query terms that no passage in scope has. */
   missing: string[];
   hits: SearchHit[];
 }
@@ -167,7 +170,11 @@ export const RARE_SHARE = 0.05;
 export const COMMON_SHARE = 0.2;
 
 interface TermStats {
-  /** Passages in the index, near enough: rowids only grow, so deletes leave gaps. */
+  /**
+   * Passages in the index, or more: rowids only grow, so deletes leave gaps until a
+   * rebuild. Too high a count makes more terms rare and fewer common, so a direct
+   * match needs more and the OR lanes drop less. It never makes a match direct.
+   */
   total: number;
   df: ReadonlyMap<string, number>;
 }
@@ -177,13 +184,9 @@ function termStats(store: Store, ts: readonly string[]): TermStats {
   return { total, df: new Map(ts.map((t) => [t, docFrequency(store, t)])) };
 }
 
-/** The query's rare terms, or else the single rarest. */
+/** The query's rare terms. */
 function rareTerms(ts: readonly string[], s: TermStats): string[] {
-  const df = ts.map((t) => ({ t, n: s.df.get(t) ?? 0 }));
-  const rare = df.filter((d) => d.n < s.total * RARE_SHARE).map((d) => d.t);
-  if (rare.length > 0) return rare;
-  const rarest = [...df].sort((a, b) => a.n - b.n)[0];
-  return rarest === undefined ? [] : [rarest.t];
+  return ts.filter((t) => (s.df.get(t) ?? 0) < s.total * RARE_SHARE);
 }
 
 /**
@@ -263,9 +266,14 @@ export function search(store: Store, text: string, options: SearchOptions = {}):
     )
     .slice(0, limit);
 
+  // Every term must be somewhere in scope. Then either one passage has them all (the
+  // all lane found it), or one has every rare term, the words that say what is meant.
+  const missing = ts.filter((t) => !found.includes(t));
   const rare = rareTerms(ts, stats);
-  const missing = rare.filter((t) => !exists(store, inText(allOf([t])), f));
-  const direct = missing.length === 0 && exists(store, inText(allOf(rare)), f);
+  const direct =
+    missing.length === 0 &&
+    ((lanes.get('all') ?? []).length > 0 ||
+      (rare.length > 0 && rare.length < ts.length && exists(store, inText(allOf(rare)), f)));
 
   const ids = ranked.map(([rowid]) => rowid);
   const snippets = new Map<number, string>();

@@ -62,7 +62,7 @@ $ relaybook search calc --all
 
 Each result is one passage: a prompt and everything that followed it until the next prompt. The second line is the prompt, the third says what the passage did, and the fourth shows where the words matched.
 
-When no record has one of the query's rarer words, search says so before it prints the closest records, so a near miss isn't mistaken for an answer:
+When no record has all of the query's words, or at least its rarer ones, search says so before it prints the closest records, so a near miss isn't mistaken for an answer:
 
 ```
 $ relaybook search zeppelin calc --all

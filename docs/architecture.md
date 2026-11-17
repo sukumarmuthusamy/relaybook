@@ -56,7 +56,9 @@ Search runs several ranked lists, called lanes, and fuses them by reciprocal ran
 - **recent:** the passages the lanes above found, newest first
 - **project:** in a search of every project, the ones from the current project
 
-Terms in more than a fifth of all passages, like `ts` from every `.ts` path, are left out of the any and files lanes when the query has other terms. Ranking every passage that has one would cost more than it adds. The query's rare terms, those in under 5% of passages, decide whether search reports a direct match or only the closest records.
+Terms in more than a fifth of all passages, like `ts` from every `.ts` path, are left out of the any and files lanes when the query has other terms that the searched project has. Ranking every passage that has one would cost more than it adds.
+
+Search reports a direct match when one passage in scope has every term. It also reports one when every term is somewhere in scope and one passage has all the rare terms, those in under 5% of passages, so common words in a question don't have to match. Otherwise it lists the closest records and names any term that nothing in scope has.
 
 A few choices keep search fast on a large store, each found by profiling the benchmark:
 
