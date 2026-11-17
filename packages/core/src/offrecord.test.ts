@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { eventId, type MaskedEvent } from './events.ts';
 import { appendEvents, journalFile } from './journal.ts';
-import { isOffRecord, Tombstones } from './offrecord.ts';
+import { isOffRecord, sessionKey, Tombstones } from './offrecord.ts';
 
 let dir: string;
 beforeEach(() => {
@@ -81,5 +81,111 @@ describe('Tombstones', () => {
 
   it('starts empty without a file', () => {
     expect(new Tombstones(file()).size).toBe(0);
+  });
+
+  it('stores hashes, not session ids', () => {
+    new Tombstones(file()).forget(journal(), 'claude-code', 'session-id-to-hide', 1);
+    const text = readFileSync(file(), 'utf8');
+    expect(text).not.toContain('session-id-to-hide');
+    expect(text).toContain(sessionKey('claude-code', 'session-id-to-hide'));
+  });
+});
+
+describe('sessions started by a forgotten session', () => {
+  const file = (): string => path.join(dir, 'tombstones.jsonl');
+  const journal = (): string => path.join(dir, 'journal');
+  const exists = (session: string): boolean =>
+    existsSync(journalFile(journal(), 'claude-code', session));
+
+  function start(session: string, parent: string | null): MaskedEvent {
+    return {
+      v: 1,
+      id: eventId('claude-code', session, 0, 0),
+      session,
+      tool: 'claude-code',
+      project: null,
+      at: 1,
+      maskVersion: 1,
+      kind: 'session.start',
+      cwd: null,
+      model: null,
+      branch: null,
+      parent,
+    } as MaskedEvent;
+  }
+  function prompt(session: string, text: string): MaskedEvent {
+    return {
+      v: 1,
+      id: eventId('claude-code', session, 1, 0),
+      session,
+      tool: 'claude-code',
+      project: null,
+      at: 2,
+      maskVersion: 1,
+      kind: 'prompt',
+      text,
+    } as MaskedEvent;
+  }
+  function write(session: string, parent: string | null): void {
+    appendEvents(journal(), 'claude-code', session, [start(session, parent), prompt(session, 'x')]);
+  }
+
+  it('forgets children and grandchildren with the parent, and nothing else', () => {
+    write('p', null);
+    write('p.agent-1', 'p');
+    write('p.agent-1.agent-2', 'p.agent-1');
+    write('other', null);
+    write('other.agent-1', 'other');
+    const t = new Tombstones(file());
+    t.forget(journal(), 'claude-code', 'p', 1);
+    for (const s of ['p', 'p.agent-1', 'p.agent-1.agent-2']) {
+      expect(exists(s), s).toBe(false);
+      expect(new Tombstones(file()).has('claude-code', s), s).toBe(true);
+    }
+    expect(exists('other')).toBe(true);
+    expect(exists('other.agent-1')).toBe(true);
+    expect(t.size).toBe(3);
+  });
+
+  it('drops a child that was kept before its parent went off the record', () => {
+    const t = new Tombstones(file());
+    const child = [start('p.agent-1', 'p'), prompt('p.agent-1', 'look around')];
+    expect(t.admit(journal(), 'claude-code', 'p.agent-1', 'p', child)).toBe(true);
+    appendEvents(journal(), 'claude-code', 'p.agent-1', child);
+    const parent = [start('p', null), prompt('p', 'fix it [off-record]')];
+    expect(t.admit(journal(), 'claude-code', 'p', null, parent)).toBe(false);
+    expect(exists('p.agent-1')).toBe(false);
+    expect(t.has('claude-code', 'p.agent-1')).toBe(true);
+  });
+
+  it("drops a child's later events, with the parent from the adapter or the batch", () => {
+    const t = new Tombstones(file());
+    t.forget(journal(), 'claude-code', 'p', 1);
+    // The adapter knows the parent from where the transcript lives.
+    expect(t.admit(journal(), 'claude-code', 'p.agent-1', 'p', [prompt('p.agent-1', 'x')])).toBe(
+      false,
+    );
+    // Or the batch starts the session.
+    expect(t.admit(journal(), 'claude-code', 'p.agent-2', null, [start('p.agent-2', 'p')])).toBe(
+      false,
+    );
+    // Once forgotten, a child stays forgotten even without the parent link.
+    expect(t.admit(journal(), 'claude-code', 'p.agent-1', null, [prompt('p.agent-1', 'y')])).toBe(
+      false,
+    );
+    expect(new Tombstones(file()).has('claude-code', 'p.agent-2')).toBe(true);
+    // A child of a kept session is kept.
+    expect(t.admit(journal(), 'claude-code', 'q.agent-1', 'q', [prompt('q.agent-1', 'x')])).toBe(
+      true,
+    );
+  });
+
+  it("doesn't drop the parent when only a child's prompt carries the marker", () => {
+    const t = new Tombstones(file());
+    write('p', null);
+    const child = [start('p.agent-1', 'p'), prompt('p.agent-1', '[no-memory] summarize')];
+    expect(t.admit(journal(), 'claude-code', 'p.agent-1', 'p', child)).toBe(false);
+    expect(exists('p')).toBe(true);
+    expect(t.has('claude-code', 'p')).toBe(false);
   });
 });

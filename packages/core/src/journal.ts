@@ -116,6 +116,24 @@ export function listJournal(journalDir: string): JournalEntry[] {
   return out;
 }
 
+/**
+ * The sessions whose `session.start` names `parent` as the session that started them.
+ * Reads every journal file of the tool, so it's for rare operations such as forgetting
+ * a session.
+ */
+export function childSessions(journalDir: string, tool: Tool, parent: string): string[] {
+  const out = new Set<string>();
+  for (const entry of listJournal(journalDir)) {
+    if (entry.tool !== tool) continue;
+    for (const e of readJournalFile(entry.file).events) {
+      if (e.kind === 'session.start' && e.parent === parent && e.session !== parent) {
+        out.add(e.session);
+      }
+    }
+  }
+  return [...out].sort();
+}
+
 /** Deletes a session's journal file, for off-record sessions. */
 export function deleteSession(journalDir: string, tool: Tool, session: string): void {
   retryBusy(() => {
