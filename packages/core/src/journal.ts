@@ -5,19 +5,11 @@
 // count lines that don't parse, and the next append starts on a fresh line.
 
 import { createHash } from 'node:crypto';
-import {
-  closeSync,
-  fstatSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  readSync,
-  rmSync,
-} from 'node:fs';
+import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import type { MaskedEvent, RelayEvent, Tool } from './events.ts';
 import { isTool, parseEvent } from './events.ts';
-import { appendFileSecure, errorCode, retryBusy } from './fsutil.ts';
+import { appendFileSecure, endsWithNewline, errorCode, retryBusy } from './fsutil.ts';
 
 const SAFE_SESSION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
@@ -40,26 +32,6 @@ export function journalFile(journalDir: string, tool: Tool, session: string): st
   return path.join(journalDir, tool, sessionFileName(session));
 }
 
-/** True when the file is missing, empty, or ends with a newline. */
-function endsClean(file: string): boolean {
-  let fd: number;
-  try {
-    fd = openSync(file, 'r');
-  } catch (err) {
-    if (errorCode(err) === 'ENOENT') return true;
-    throw err;
-  }
-  try {
-    const { size } = fstatSync(fd);
-    if (size === 0) return true;
-    const last = Buffer.alloc(1);
-    readSync(fd, last, 0, 1, size - 1);
-    return last[0] === 0x0a;
-  } finally {
-    closeSync(fd);
-  }
-}
-
 /**
  * Appends masked events for one session. The caller holds the writer lock. All events
  * must belong to the given tool and session.
@@ -77,7 +49,7 @@ export function appendEvents(
     }
   }
   const file = journalFile(journalDir, tool, session);
-  const prefix = endsClean(file) ? '' : '\n';
+  const prefix = endsWithNewline(file) ? '' : '\n';
   appendFileSecure(file, prefix + events.map((e) => `${JSON.stringify(e)}\n`).join(''));
 }
 

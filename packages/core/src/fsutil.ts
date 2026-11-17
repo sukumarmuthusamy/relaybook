@@ -9,9 +9,11 @@ import {
   appendFileSync,
   chmodSync,
   closeSync,
+  fstatSync,
   fsyncSync,
   mkdirSync,
   openSync,
+  readSync,
   renameSync,
   rmSync,
   writeSync,
@@ -101,4 +103,24 @@ export function appendFileSecure(file: string, data: string): void {
 export function writeAll(fd: number, buf: Uint8Array): void {
   let written = 0;
   while (written < buf.length) written += writeSync(fd, buf, written, buf.length - written);
+}
+
+/** True when the file is missing, empty, or ends with a newline. */
+export function endsWithNewline(file: string): boolean {
+  let fd: number;
+  try {
+    fd = openSync(file, 'r');
+  } catch (err) {
+    if (errorCode(err) === 'ENOENT') return true;
+    throw err;
+  }
+  try {
+    const { size } = fstatSync(fd);
+    if (size === 0) return true;
+    const last = Buffer.alloc(1);
+    readSync(fd, last, 0, 1, size - 1);
+    return last[0] === 0x0a;
+  } finally {
+    closeSync(fd);
+  }
 }
