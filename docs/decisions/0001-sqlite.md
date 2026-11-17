@@ -32,11 +32,19 @@ All 12 probes pass on both drivers:
 
 The fast probes take about 0.6 s in `npm test`. The two cross-process probes account for most of it.
 
-|                           | node:sqlite           | better-sqlite3 13.0.3                                                                                                               |
-| ------------------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| SQLite version            | 3.51.2                | 3.53.4                                                                                                                              |
-| Compile options both need | FTS5, JSON (built in) | FTS5, JSON (built in)                                                                                                               |
-| Install                   | none                  | 9 s; prebuilt Node-API binaries for win32, linux, linuxmusl and darwin (x64 and arm64) ship inside the package, so nothing compiled |
+|                           | node:sqlite           | better-sqlite3 13.0.3                                                                                                                  |
+| ------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| SQLite version            | 3.51.2                | 3.53.4                                                                                                                                 |
+| Compile options both need | FTS5, JSON (built in) | FTS5, JSON (built in)                                                                                                                  |
+| Install                   | none                  | Prebuilt Node-API binaries for win32, linux, linuxmusl and darwin (x64 and arm64) ship inside the package. See the install note below. |
+
+**Install note (npm 11.9.0, Windows, no C++ toolchain installed):**
+
+- `npm install` without a lockfile finished in 9 s and used the bundled prebuilt binary.
+- `npm ci` from the committed lockfile ran `node-gyp rebuild` for better-sqlite3 and failed, because it couldn't find Visual Studio. That happened even though the package sets `"gypfile": false` and has no install script.
+- `npm ci --ignore-scripts` finished in 5 s, used the prebuilt binary, and passed every probe.
+
+The spike scripts and CI use `--ignore-scripts`. An end user's install of a package that depends on better-sqlite3 can't be told to do that.
 
 ### Scale (`bench.ts`, two runs each, seeds 1 and 2)
 
@@ -63,7 +71,7 @@ Raw JSON is written to `bench/results/local/`, which is git-ignored. CI uploads 
 Provisionally, **`node:sqlite`**, behind the small driver interface in `spikes/sqlite/driver.ts`. That interface becomes the store's internal seam in Phase 1.
 
 - **Features:** it passes every probe, which is the bar the decision rule sets.
-- **No native module:** install is `npm install` with no native build and no prebuild download that can fail behind a proxy.
+- **No native module:** nothing to compile and no install script. The install note above shows the native path failing on a machine without a C++ toolchain, depending on how npm is invoked.
 - **Startup:** importing it costs about 7 ms against about 50 to 60 ms for `better-sqlite3`. That matters for hooks, which start a fresh process every time.
 
 ## Consequences

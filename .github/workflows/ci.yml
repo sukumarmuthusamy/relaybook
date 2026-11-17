@@ -227,12 +227,14 @@ jobs:
             spikes/sqlite-native/package-lock.json
       - run: npm ci
       # The install outcome is part of the result, so record it before failing.
+      # --ignore-scripts: from a lockfile, npm ci runs node-gyp for better-sqlite3
+      # even though the package ships prebuilt binaries and sets "gypfile": false.
       - name: install better-sqlite3
         shell: bash
         run: |
           start=$(date +%s)
           status=0
-          npm --prefix spikes/sqlite-native ci || status=$?
+          npm --prefix spikes/sqlite-native ci --ignore-scripts || status=$?
           echo "{\"installExitCode\": $status, \"installSeconds\": $(( $(date +%s) - start ))}" > "$PREFIX-install.json"
           cat "$PREFIX-install.json"
           exit "$status"

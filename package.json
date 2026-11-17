@@ -21,7 +21,7 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "spike:sqlite:bench": "node spikes/sqlite/bench.ts",
-    "spike:sqlite:native": "npm --prefix spikes/sqlite-native ci && npm --prefix spikes/sqlite-native test",
+    "spike:sqlite:native": "npm --prefix spikes/sqlite-native ci --ignore-scripts && npm --prefix spikes/sqlite-native test",
     "spike:startup": "node spikes/startup/measure.ts"
   },
   "devDependencies": {
