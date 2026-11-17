@@ -1,10 +1,17 @@
-import { acquireLock, homeAt, Store } from '@relaybook/core';
+import {
+  acquireLock,
+  ensureHome,
+  homeAt,
+  journalFile,
+  SCHEMA_VERSION,
+  Store,
+} from '@relaybook/core';
 import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { parseAcl, checkAcl, checkModes, checkNode } from './doctor.ts';
+import { parseAcl, checkAcl, checkIndex, checkModes, checkNode } from './doctor.ts';
 import { parseAsof, parseSince, projectLabel, shortSession } from './format.ts';
 import type { Io } from './io.ts';
 import { EXIT, printable, styleFor } from './io.ts';
@@ -244,6 +251,58 @@ describe('doctor checks', () => {
       detail: 'Other accounts can open the data folder: S-1-1-0.',
     });
     expect(checkAcl('C:\\x', () => null).level).toBe('warn');
+  });
+
+  it('flags an index its last writer left unfinished, or one with journal files gone', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'rb-doc-'));
+    try {
+      const home = homeAt(dir);
+      ensureHome(home);
+      const file = journalFile(home.journal, 'manual', 's1');
+      mkdirSync(path.dirname(file), { recursive: true });
+      const line = {
+        v: 1,
+        id: 'a'.repeat(32),
+        kind: 'prompt',
+        tool: 'manual',
+        session: 's1',
+        project: null,
+        at: 1,
+        maskVersion: 1,
+        text: 'hello',
+      };
+      writeFileSync(
+        file,
+        `${JSON.stringify(line)}
+`,
+      );
+      const store = Store.open(home.index);
+      store.catchUp(home.journal);
+      store.setMeta('clean', '1');
+      store.close();
+      expect(checkIndex(home).level).toBe('ok');
+
+      const s = Store.open(home.index);
+      s.setMeta('clean', '0');
+      s.close();
+      expect(checkIndex(home)).toMatchObject({
+        level: 'warn',
+        detail: `Schema ${String(SCHEMA_VERSION)}; the last writer stopped before it finished.`,
+        fix: 'Run `relaybook rebuild`.',
+      });
+
+      const t = Store.open(home.index);
+      t.setMeta('clean', '1');
+      t.close();
+      rmSync(file);
+      expect(checkIndex(home)).toMatchObject({
+        level: 'warn',
+        detail: `Schema ${String(SCHEMA_VERSION)}; it holds 1 session(s) whose journal file is gone.`,
+        fix: 'Run `relaybook rebuild`.',
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it.skipIf(process.platform === 'win32')('flags group or other permission bits', () => {

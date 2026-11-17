@@ -7,6 +7,7 @@ import {
   listJournal,
   loadCursors,
   lockState,
+  META_CLEAN,
   MIN_NODE,
   MIN_SQLITE,
   readJournalFile,
@@ -232,6 +233,7 @@ export function checkCursors(home: Home, sources: readonly string[]): Check {
   };
 }
 
+/** The index: present, at this schema, finished by its last writer, level with the journal. */
 export function checkIndex(home: Home): Check {
   if (!existsSync(home.index))
     return {
@@ -259,6 +261,7 @@ export function checkIndex(home: Home): Check {
     const indexed = new Map(
       rows.map((r) => [`${String(r['tool'])}/${String(r['name'])}`, Number(r['bytes'])]),
     );
+    const present = new Set<string>();
     for (const j of listJournal(home.journal)) {
       const k = `${j.tool}/${path.basename(j.file)}`;
       let size = 0;
@@ -267,9 +270,24 @@ export function checkIndex(home: Home): Check {
       } catch {
         continue;
       }
+      present.add(k);
       if ((indexed.get(k) ?? 0) < size) behind.push(k);
     }
+    const gone = [...indexed.keys()].filter((k) => !present.has(k)).length;
+    const unclean = store.getMeta(META_CLEAN) !== '1';
     const s = store.stats();
+    if (unclean || gone > 0) {
+      const why = [
+        unclean ? 'the last writer stopped before it finished' : null,
+        gone > 0 ? `it holds ${String(gone)} session(s) whose journal file is gone` : null,
+      ].filter((w) => w !== null);
+      return {
+        name: 'index',
+        level: 'warn',
+        detail: `Schema ${String(s.schema)}; ${why.join(', and ')}.`,
+        fix: 'Run `relaybook rebuild`.',
+      };
+    }
     if (behind.length > 0)
       return {
         name: 'index',
