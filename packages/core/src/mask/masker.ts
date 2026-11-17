@@ -10,6 +10,10 @@
 //   3. user rules from config
 // The spans found are merged and each is replaced by `[masked:<rule-id>]`. The token
 // doesn't depend on the secret, so it leaks neither its value nor its length.
+//
+// Masking is idempotent because a span that lies wholly inside an existing token for
+// one of this masker's own rule ids is skipped. Nothing else about a `[masked:` string
+// is trusted: text that merely contains one is masked like any other text.
 
 import type { MaskedEvent, RelayEvent } from '../events.ts';
 import { mapText } from '../events.ts';
@@ -19,7 +23,6 @@ import rulesFile from './rules.json' with { type: 'json' };
 export const MASK_VERSION = 1;
 
 export const maskToken = (ruleId: string): string => `[masked:${ruleId}]`;
-const TOKEN_PREFIX = '[masked:';
 
 export interface RuleSpec {
   id: string;
@@ -35,8 +38,6 @@ export interface Rule {
   re: RegExp;
   /** The same pattern, sticky and with indices, for matches the fast path can't place. */
   sticky: RegExp;
-  /** True for built-in rules, whose secret group ends the match or is followed by one character. */
-  layoutKnown: boolean;
 }
 
 export interface Span {
@@ -78,24 +79,23 @@ function asSpecs(value: unknown): RuleSpec[] {
 /** The built-in rule specs, checked. */
 export const BUILT_IN_SPECS: readonly RuleSpec[] = asSpecs(rulesFile);
 
-export function compileRule(id: string, pattern: string, flags = '', layoutKnown = false): Rule {
+export function compileRule(id: string, pattern: string, flags = ''): Rule {
   return {
     id,
     re: new RegExp(pattern, `g${flags}`),
     sticky: new RegExp(pattern, `dy${flags}`),
-    layoutKnown,
   };
 }
 
 export const BUILT_IN_RULES: readonly Rule[] = BUILT_IN_SPECS.map((s) =>
-  compileRule(s.id, s.pattern, s.flags, true),
+  compileRule(s.id, s.pattern, s.flags),
 );
 
 /**
  * Where the part to mask is: the `secret...` group when there is one, else the whole
- * match. In the built-in rules a secret group ends the match or is followed by one
- * closing character (a quote or `@`), so its place follows from the match text. User
- * rules, and any match that doesn't fit, use a sticky re-match with indices.
+ * match. When the secret's text occurs only once in the match, that occurrence is the
+ * group, so its place follows from the match text. Otherwise a sticky re-match with
+ * indices places it.
  */
 export function secretRange(
   text: string,
@@ -117,13 +117,8 @@ export function secretRange(
     }
   }
   if (secret === undefined) return [at, at + whole.length];
-  if (rule.layoutKnown) {
-    for (const suffix of [0, 1]) {
-      const end = whole.length - suffix;
-      const start = end - secret.length;
-      if (start >= 0 && whole.slice(start, end) === secret) return [at + start, at + end];
-    }
-  }
+  const last = whole.lastIndexOf(secret);
+  if (last !== -1 && whole.indexOf(secret) === last) return [at + last, at + last + secret.length];
   return indexedRange(text, at, rule);
 }
 
@@ -140,16 +135,52 @@ export function indexedRange(text: string, at: number, rule: Rule): [number, num
   return indices[0] ?? null;
 }
 
-/** Finds what one rule would mask. Groups named `secret...` narrow the span. */
-export function ruleSpans(text: string, rule: Rule, allow: ReadonlySet<string>): Span[] {
+const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Where the `[masked:<id>]` tokens for the given rule ids are in the text, in order. */
+export function tokenRanges(text: string, ruleIds: readonly string[]): [number, number][] {
+  if (ruleIds.length === 0 || !text.includes('[masked:')) return [];
+  const re = new RegExp(`\\[masked:(?:${ruleIds.map(escapeRegExp).join('|')})\\]`, 'g');
+  return Array.from(text.matchAll(re), (m) => [m.index, m.index + m[0].length]);
+}
+
+/** True when [start, end) lies wholly inside one of the sorted, disjoint token ranges. */
+function insideToken(start: number, end: number, tokens: readonly [number, number][]): boolean {
+  // The last token that starts at or before `start`.
+  let lo = 0;
+  let hi = tokens.length - 1;
+  let found: [number, number] | undefined;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const t = tokens[mid];
+    if (t === undefined) break;
+    if (t[0] <= start) {
+      found = t;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return found !== undefined && end <= found[1];
+}
+
+/**
+ * Finds what one rule would mask. Groups named `secret...` narrow the span. A span that
+ * lies wholly inside one of `tokens`, the masker's own earlier output, is skipped.
+ */
+export function ruleSpans(
+  text: string,
+  rule: Rule,
+  allow: ReadonlySet<string>,
+  tokens: readonly [number, number][] = [],
+): Span[] {
   const spans: Span[] = [];
   for (const m of text.matchAll(rule.re)) {
     const range = secretRange(text, m, rule);
     if (range === null) continue;
     const [start, end] = range;
-    if (end <= start) continue;
-    const value = text.slice(start, end);
-    if (value.includes(TOKEN_PREFIX) || allow.has(value) || allow.has(m[0])) continue;
+    if (end <= start || insideToken(start, end, tokens)) continue;
+    if (allow.has(text.slice(start, end)) || allow.has(m[0])) continue;
     spans.push({ start, end, rule: rule.id });
   }
   return spans;
@@ -176,7 +207,6 @@ export const ENTROPY_RULE: Rule = compileRule(
   'entropy',
   String.raw`(?:key|secret|token|passw(?:or)?d|pass|cred(?:ential)?s?|sig(?:nature)?|session|cookie|auth|bearer|salt|private)[a-z0-9_.-]{0,30}["']?\s{0,5}(?::=|=>|[:=])\s{0,5}["']?(?<secret>[A-Za-z0-9+/=_.~-]{20,4000})`,
   'i',
-  true,
 );
 /** Bits per character for a value with digits and letters. */
 export const ENTROPY_THRESHOLD = 3.5;
@@ -191,8 +221,12 @@ export function looksRandom(value: string): boolean {
   return /[A-Z]/.test(value) && /[a-z]/.test(value) && h >= ENTROPY_THRESHOLD_NO_DIGIT;
 }
 
-function entropySpans(text: string, allow: ReadonlySet<string>): Span[] {
-  return ruleSpans(text, ENTROPY_RULE, allow).filter((s) =>
+function entropySpans(
+  text: string,
+  allow: ReadonlySet<string>,
+  tokens: readonly [number, number][],
+): Span[] {
+  return ruleSpans(text, ENTROPY_RULE, allow, tokens).filter((s) =>
     looksRandom(text.slice(s.start, s.end)),
   );
 }
@@ -237,19 +271,23 @@ export class Masker {
   private readonly rules: readonly Rule[];
   private readonly allow: ReadonlySet<string>;
   private readonly entropy: boolean;
+  /** The rule ids this masker writes, so that its own tokens are recognized. */
+  private readonly ids: readonly string[];
 
   constructor(options: MaskerOptions = {}) {
     const user = (options.userRules ?? []).map((r) => compileRule(`user-${r.id}`, r.pattern));
     this.rules = [...(options.rules ?? BUILT_IN_RULES), ...user];
     this.allow = new Set(options.allow ?? []);
     this.entropy = options.entropy ?? true;
+    this.ids = [...this.rules.map((r) => r.id), ENTROPY_RULE.id];
   }
 
   /** The spans that would be masked, merged. */
   spans(text: string): Span[] {
+    const tokens = tokenRanges(text, this.ids);
     const spans: Span[] = [];
-    for (const rule of this.rules) spans.push(...ruleSpans(text, rule, this.allow));
-    if (this.entropy) spans.push(...entropySpans(text, this.allow));
+    for (const rule of this.rules) spans.push(...ruleSpans(text, rule, this.allow, tokens));
+    if (this.entropy) spans.push(...entropySpans(text, this.allow, tokens));
     return mergeSpans(spans);
   }
 

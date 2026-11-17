@@ -196,14 +196,14 @@
     },
     {
       "id": "authorization-header",
-      "pattern": "\\bAuthorization[\"']?\\s{0,5}[:=]\\s{0,5}[\"']?(?:Basic|Bearer|Token|Bot)\\s{1,5}(?<secret>[A-Za-z0-9._~+/=-]{8,4000})",
+      "pattern": "\\bAuthorization[\"']?\\s{0,5}[:=]\\s{0,5}[\"']?(?:Basic|Bearer|Token|Bot)\\s{1,5}(?<secret>[A-Za-z0-9._~+/=:\\[\\]-]{8,4000})",
       "flags": "i",
       "mustMatch": ["Authorization: Basic {S24}=", "-H \"Authorization: Bearer {B40}\""],
       "mustNotMatch": ["Authorization: Bearer"]
     },
     {
       "id": "bearer-token",
-      "pattern": "\\bBearer\\s{1,5}(?<secret>[A-Za-z0-9._~+/-]{20,4000}={0,2})",
+      "pattern": "\\bBearer\\s{1,5}(?<secret>[A-Za-z0-9._~+/:\\[\\]-]{20,4000}={0,2})",
       "flags": "",
       "mustMatch": ["Bearer {B40}"],
       "mustNotMatch": ["Bearer authentication"]

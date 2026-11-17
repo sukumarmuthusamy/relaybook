@@ -86,6 +86,51 @@ describe('Masker', () => {
   });
 });
 
+// Split so the source holds no literal key header.
+const PRIVATE = ['PRI', 'VATE'].join('');
+
+describe('text that already holds a [masked: token', () => {
+  const rng = seededRng(11);
+  const pw = expand('{A16}9!', rng);
+  const tok = expand('{B32}', rng);
+  const body = expand('{S64}', rng);
+
+  it.each([
+    ['a quoted password', `password="[masked:foo]${pw}"`, pw],
+    [
+      'a quoted password after one of its own tokens',
+      `password="[masked:secret-assignment]${pw}"`,
+      pw,
+    ],
+    ['a bearer token', `Authorization: Bearer [masked:x]_${tok}`, tok],
+    ['a bare bearer token', `curl -H "Bearer [masked:x]${tok}"`, tok],
+    ['a URL password', `https://user:[masked:foo]${pw}@example.com/`, pw],
+    [
+      'a private key block',
+      `-----BEGIN RSA ${PRIVATE} KEY-----\nMIIE[masked:x]${body}\n${body}==\n-----END RSA ${PRIVATE} KEY-----`,
+      body,
+    ],
+  ])('still masks %s', (_label, text, secret) => {
+    const out = masker.mask(text);
+    expect(out).not.toContain(secret);
+    expect(masker.mask(out)).toBe(out);
+  });
+
+  it("skips only spans inside this masker's own tokens", () => {
+    const once = masker.mask(`DB_PASSWORD=${pw} and ${key(12)}`);
+    expect(masker.mask(once)).toBe(once);
+    // A token for a rule this masker doesn't have is just text.
+    expect(masker.mask('password="[masked:not-a-rule]"')).toBe(
+      `password="${maskToken('secret-assignment')}"`,
+    );
+  });
+
+  it("doesn't let a token-shaped string hide a secret inside it", () => {
+    const k = expand('ghp_{A36}', rng);
+    expect(masker.mask(`[masked:${k}]`)).not.toContain(k);
+  });
+});
+
 describe('entropy pass', () => {
   it('measures entropy in bits per character', () => {
     expect(shannonEntropy('')).toBe(0);
