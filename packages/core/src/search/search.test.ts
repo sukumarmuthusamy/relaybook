@@ -1,0 +1,209 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Store } from '../store/store.ts';
+import { SessionBuilder } from '../test-support/events.ts';
+import { fileHistory, recentSessions } from './file.ts';
+import { allOf, anyOf, inFiles, MAX_TERMS, phrase, terms } from './query.ts';
+import { readPassage, search } from './search.ts';
+
+describe('query', () => {
+  it('splits terms like the unicode61 tokenizer with diacritics removed', () => {
+    expect(terms('Fix the café_menu in calc.js!')).toEqual([
+      'fix',
+      'the',
+      'cafe',
+      'menu',
+      'in',
+      'calc',
+      'js',
+    ]);
+    expect(terms('a a A')).toEqual(['a']);
+    expect(terms('  ')).toEqual([]);
+    expect(
+      terms(
+        'x '
+          .repeat(40)
+          .split(' ')
+          .map((_, i) => `w${String(i)}`)
+          .join(' '),
+      ),
+    ).toHaveLength(MAX_TERMS);
+  });
+
+  it('quotes every term, so typed FTS5 syntax is only words', () => {
+    const ts = terms('NEAR(a b) OR "c" * ^d -e:f');
+    expect(allOf(ts)).toBe('"near" "a" "b" "or" "c" "d" "e" "f"');
+    expect(anyOf(['a', 'b'])).toBe('"a" OR "b"');
+    expect(phrase(['a', 'b'])).toBe('"a b"');
+    expect(inFiles(['calc'])).toBe('files : ("calc")');
+  });
+});
+
+let dir: string;
+let store: Store;
+const DAY = 86_400_000;
+const T0 = Date.UTC(2026, 9, 1);
+
+beforeAll(() => {
+  dir = mkdtempSync(path.join(tmpdir(), 'rb-search-'));
+  // Keys are case-sensitive as on Linux; the Windows case has its own test.
+  store = Store.open(path.join(dir, 'index.db'), { platform: 'linux' });
+  const a = new SessionBuilder('sess-a', { project: 'proj-a', at: T0 })
+    .start()
+    .prompt('add a calc module with an add function')
+    .reply('I wrote calc.js and a test for it.')
+    .call('Write', 'wrote calc.js')
+    .edit('/work/a/src/calc.js', 'create')
+    .cmd('node src/calc.js')
+    .cmd('node --test src/calc.test.js', true)
+    .call('Bash', 'ran node --test src/calc.test.js (failed)');
+  const b = new SessionBuilder('sess-b', { project: 'proj-a', at: T0 + 10 * DAY })
+    .start()
+    .prompt('the parser drops unicode quotes')
+    .reply('Fixed the quote handling in parser.ts.')
+    .edit('/work/a/src/parser.ts');
+  const c = new SessionBuilder('sess-c', { project: 'proj-b', tool: 'manual', at: T0 + 20 * DAY })
+    .start()
+    .prompt('rename the add function in calc')
+    .reply('Renamed it to sum.')
+    .edit('/work/b/lib/Calc.js');
+  const noise = new SessionBuilder('sess-n', { project: 'proj-a', at: T0 + 5 * DAY }).start();
+  for (let i = 0; i < 30; i++)
+    noise.prompt(`routine change number ${String(i)} to the build`).reply('done');
+  store.indexEvents([...a.events, ...b.events, ...c.events, ...noise.events]);
+});
+afterAll(() => {
+  store.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe('search', () => {
+  it('stays in the current project by default', () => {
+    const r = search(store, 'add function', { project: 'proj-a' });
+    expect(r.hits.map((h) => h.session)).toEqual(['sess-a']);
+    expect(r.direct).toBe(true);
+    const hit = r.hits[0];
+    expect(hit).toMatchObject({
+      tool: 'claude-code',
+      project: 'proj-a',
+      prompt: 'add a calc module with an add function',
+      did: 'edited calc.js; ran 2 commands, 1 test; 1 failed',
+    });
+    expect(hit?.snippet).toContain('«add»');
+    expect(hit?.lanes).toEqual(expect.arrayContaining(['all', 'any', 'phrase', 'recent']));
+  });
+
+  it('searches every project on request, boosting the current one', () => {
+    const r = search(store, 'add function calc', { project: 'proj-a', allProjects: true });
+    expect(r.hits.map((h) => h.session)).toEqual(['sess-a', 'sess-c']);
+    expect(r.hits[0]?.lanes).toContain('project');
+    const other = search(store, 'add function calc', { project: 'proj-b', allProjects: true });
+    expect(other.hits[0]?.session).toBe('sess-c');
+  });
+
+  it('matches edited file paths', () => {
+    const r = search(store, 'parser.ts', { project: 'proj-a' });
+    expect(r.hits[0]?.session).toBe('sess-b');
+    expect(r.hits[0]?.lanes).toContain('files');
+  });
+
+  it('filters by tool, since and asof', () => {
+    const all = { allProjects: true } as const;
+    expect(search(store, 'calc', { ...all, tool: 'manual' }).hits.map((h) => h.session)).toEqual([
+      'sess-c',
+    ]);
+    expect(
+      search(store, 'calc', { ...all, since: T0 + 15 * DAY }).hits.map((h) => h.session),
+    ).toEqual(['sess-c']);
+    expect(search(store, 'calc', { ...all, asof: T0 + DAY }).hits.map((h) => h.session)).toEqual([
+      'sess-a',
+    ]);
+    expect(search(store, 'calc', { project: null }).hits).toEqual([]);
+  });
+
+  it('says when nothing has the rare terms', () => {
+    const r = search(store, 'routine change zeppelin', { project: 'proj-a' });
+    expect(r.direct).toBe(false);
+    expect(r.missing).toEqual(['zeppelin']);
+    // Partial matches are still listed after the notice.
+    expect(r.hits.length).toBeGreaterThan(0);
+    const together = search(store, 'parser module', { project: 'proj-a' });
+    expect(together.missing).toEqual([]);
+    expect(together.direct).toBe(false);
+    expect(search(store, '!!!').hits).toEqual([]);
+  });
+
+  it('caps the result count and ranks the newest first on ties', () => {
+    const r = search(store, 'routine', { project: 'proj-a', limit: 5 });
+    expect(r.hits).toHaveLength(5);
+    expect(search(store, 'routine', { limit: 500 }).hits.length).toBeLessThanOrEqual(50);
+    expect(search(store, 'routine', { limit: 0 }).hits).toHaveLength(1);
+  });
+
+  it('reads a passage in full, and refuses a bad ref', () => {
+    const ref = search(store, 'add function', { project: 'proj-a' }).hits[0]?.ref ?? '';
+    const p = readPassage(store, ref);
+    expect(p?.events.map((e) => e.kind)).toEqual([
+      'prompt',
+      'reply',
+      'tool.call',
+      'file.edit',
+      'command',
+      'command',
+      'tool.call',
+    ]);
+    expect(p?.did).toBe('edited calc.js; ran 2 commands, 1 test; 1 failed');
+    expect(readPassage(store, 'nope')).toBeNull();
+    expect(readPassage(store, '0'.repeat(32))).toBeNull();
+  });
+});
+
+describe('fileHistory', () => {
+  it('finds a file by its full path or an ending', () => {
+    const full = fileHistory(store, '/work/a/src/calc.js', { platform: 'linux' });
+    expect(full.edits).toHaveLength(1);
+    expect(full.edits[0]).toMatchObject({ session: 'sess-a', op: 'create' });
+    expect(full.edits[0]?.ref).toMatch(/^[0-9a-f]{32}$/);
+    expect(full.commands.map((c) => c.cmd)).toEqual(['node src/calc.js']);
+    expect(fileHistory(store, 'src/calc.js', { platform: 'linux' }).edits).toHaveLength(1);
+    expect(
+      fileHistory(store, 'calc.js', { platform: 'linux' }).sessions.map((s) => s.session),
+    ).toEqual(['sess-a']);
+    expect(fileHistory(store, 'CALC.JS', { platform: 'linux' }).paths).toEqual([]);
+  });
+
+  it('ignores case and separator style where the file system does', () => {
+    const win = Store.open(':memory:', { platform: 'win32' });
+    const stored = 'C:\\Work\\A\\Calc.js';
+    win.indexEvents(new SessionBuilder('w').prompt('edit').edit(stored).events);
+    for (const q of ['c:\\work\\a\\calc.js', 'CALC.JS', 'a/calc.js', 'A\\Calc.js'])
+      expect(fileHistory(win, q, { platform: 'win32' }).paths).toEqual([stored]);
+    expect(fileHistory(win, 'b/calc.js', { platform: 'win32' }).paths).toEqual([]);
+    win.close();
+  });
+
+  it('keeps to the current project unless asked', () => {
+    expect(
+      fileHistory(store, 'Calc.js', { project: 'proj-a', platform: 'linux' }).edits.every(
+        (e) => e.project === 'proj-a',
+      ),
+    ).toBe(true);
+    expect(fileHistory(store, 'Calc.js', { project: null, platform: 'linux' }).edits).toEqual([]);
+    expect(
+      fileHistory(store, 'lib/Calc.js', { allProjects: true, platform: 'linux' }).edits,
+    ).toHaveLength(1);
+  });
+
+  it('treats wildcard characters in a path as text', () => {
+    expect(fileHistory(store, '%', { allProjects: true, platform: 'linux' }).edits).toEqual([]);
+    expect(fileHistory(store, '_alc.js', { allProjects: true, platform: 'linux' }).edits).toEqual(
+      [],
+    );
+  });
+
+  it('lists recent sessions', () => {
+    expect(recentSessions(store, 2).map((s) => s.session)).toEqual(['sess-c', 'sess-b']);
+  });
+});

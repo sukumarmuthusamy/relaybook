@@ -19,3 +19,6 @@ export * from './store/migrate.ts';
 export * from './store/passage.ts';
 export * from './store/schema.ts';
 export * from './store/store.ts';
+export * from './search/file.ts';
+export * from './search/query.ts';
+export * from './search/search.ts';
