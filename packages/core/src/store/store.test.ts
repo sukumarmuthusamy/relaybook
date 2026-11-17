@@ -79,6 +79,25 @@ describe('driver', () => {
     expect(compareVersions('3.44.9', '3.45.0')).toBeLessThan(0);
   });
 
+  it('binds whole numbers as INTEGER, so FTS5 applies a rowid constraint', () => {
+    const db = openDb(':memory:');
+    db.exec(
+      "CREATE VIRTUAL TABLE t USING fts5(a); INSERT INTO t (rowid, a) VALUES (1, 'x y'), (2, 'x z'), (3, 'y z')",
+    );
+    const rows = (sql: string, ...p: (string | number)[]): number[] =>
+      db
+        .prepare(sql)
+        .all(...p)
+        .map((r) => Number(r['rowid']));
+    expect(rows('SELECT rowid FROM t WHERE t MATCH ? AND rowid = ?', 'x OR y', 2)).toEqual([2]);
+    expect(rows('SELECT rowid FROM t WHERE t MATCH ? AND rowid IN (?)', 'x OR y', 3)).toEqual([3]);
+    expect(db.prepare('SELECT typeof(?) AS t, typeof(?) AS u').get(2, 2.5)).toEqual({
+      t: 'integer',
+      u: 'real',
+    });
+    db.close();
+  });
+
   it('rolls a failed transaction back', () => {
     const db = openDb(':memory:');
     db.exec('CREATE TABLE t (x INTEGER)');

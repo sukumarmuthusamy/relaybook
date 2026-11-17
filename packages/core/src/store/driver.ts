@@ -73,6 +73,19 @@ function isSqlValue(v: unknown): v is SqlValue {
   );
 }
 
+/**
+ * node:sqlite binds every JS number as a REAL. FTS5 ignores a rowid constraint whose
+ * value isn't an INTEGER, and because it told SQLite it would apply the constraint,
+ * nothing else does: `MATCH ? AND rowid = ?` returns every match (seen on SQLite
+ * 3.51.2).
+ * Whole numbers are bound as bigints, so they arrive as INTEGER everywhere.
+ */
+export function bindValue(v: SqlValue): SqlValue {
+  return typeof v === 'number' && Number.isSafeInteger(v) ? BigInt(v) : v;
+}
+
+const bind = (params: SqlValue[]): SqlValue[] => params.map(bindValue);
+
 function toRow(value: unknown): Row {
   const out: Row = {};
   if (typeof value !== 'object' || value === null) return out;
@@ -155,14 +168,14 @@ export function openDb(file: string, options: OpenOptions = {}): Db {
         const s = raw.prepare(sql);
         stmt = {
           run: (...params) => {
-            const r = s.run(...params);
+            const r = s.run(...bind(params));
             return { changes: r.changes };
           },
           get: (...params) => {
-            const r: unknown = s.get(...params);
+            const r: unknown = s.get(...bind(params));
             return r === undefined ? undefined : toRow(r);
           },
-          all: (...params) => s.all(...params).map(toRow),
+          all: (...params) => s.all(...bind(params)).map(toRow),
         };
         cache.set(sql, stmt);
       }
