@@ -154,16 +154,17 @@ describe('regex cost on 1 MB of adversarial text', () => {
     let worst = 0;
     let worstUnit = '';
     for (const unit of [...generic, ...nearMisses(id)]) {
-      const ms = time(fill(unit));
+      // An input over budget is timed up to twice more and its fastest run counts, so a
+      // pause from other tests running in parallel isn't taken for a slow pattern. A
+      // pattern that really is slow stays slow on every run.
+      const text = fill(unit);
+      let ms = time(text);
+      for (let retry = 0; retry < 2 && ms >= 100; retry++) ms = Math.min(ms, time(text));
       if (ms > worst) {
         worst = ms;
         worstUnit = unit;
       }
     }
-    // The slowest input is timed twice more and the fastest run counts, so a pause from
-    // other tests running in parallel isn't taken for a slow pattern.
-    const text = fill(worstUnit);
-    worst = Math.min(worst, time(text), time(text));
     expect(worst, `worst input ${JSON.stringify(worstUnit.slice(0, 30))}`).toBeLessThan(100);
   });
 });
