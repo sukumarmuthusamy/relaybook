@@ -1,0 +1,145 @@
+// How far each source file has been read.
+//
+// A cursor holds the byte offset after the last complete line, the file's size and
+// mtime at that point, and a hash of its first bytes (up to 4 KB). A file that got
+// smaller, or whose first bytes changed, was truncated or replaced, and is read again
+// from the start. Reading never goes past the last newline, because tools append to
+// their transcripts while a session runs.
+
+import { createHash } from 'node:crypto';
+import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
+import { retryBusy, writeFileAtomic } from './fsutil.ts';
+
+export const HEAD_BYTES = 4096;
+
+export interface Cursor {
+  /** Byte offset just after the last complete line read. */
+  offset: number;
+  size: number;
+  mtimeMs: number;
+  /** sha256 of the first `headLen` bytes. */
+  headHash: string;
+  headLen: number;
+}
+
+export type CursorMap = Record<string, Cursor>;
+
+export interface Line {
+  /** Byte offset of the line's first byte. */
+  offset: number;
+  /** The line without its `\n` or `\r\n`. */
+  text: string;
+}
+
+export interface ReadResult {
+  lines: Line[];
+  cursor: Cursor;
+  /** True when the file was truncated or replaced and was read from the start. */
+  reset: boolean;
+}
+
+const hash = (buf: Uint8Array): string => createHash('sha256').update(buf).digest('hex');
+
+function readRange(fd: number, start: number, length: number): Buffer {
+  const buf = Buffer.alloc(length);
+  let got = 0;
+  while (got < length) {
+    const n = readSync(fd, buf, got, length - got, start + got);
+    if (n === 0) break;
+    got += n;
+  }
+  return got === length ? buf : buf.subarray(0, got);
+}
+
+/**
+ * Reads the complete lines added since `prev`. Opens the file read-only, so a tool
+ * writing to it isn't disturbed. A trailing line without a newline is left for later.
+ */
+export function readNewLines(file: string, prev: Cursor | undefined): ReadResult {
+  const fd = retryBusy(() => openSync(file, 'r'));
+  try {
+    const stat = fstatSync(fd);
+    const size = stat.size;
+    let start = 0;
+    let reset = false;
+    if (prev !== undefined) {
+      const head = readRange(fd, 0, Math.min(prev.headLen, size));
+      if (size < prev.offset || head.length < prev.headLen || hash(head) !== prev.headHash) {
+        reset = true;
+      } else {
+        start = prev.offset;
+      }
+    }
+
+    const chunk = readRange(fd, start, size - start);
+    const lastNewline = chunk.lastIndexOf(0x0a);
+    const complete = lastNewline < 0 ? chunk.subarray(0, 0) : chunk.subarray(0, lastNewline + 1);
+    const lines: Line[] = [];
+    let pos = 0;
+    while (pos < complete.length) {
+      const nl = complete.indexOf(0x0a, pos);
+      let end = nl;
+      if (end > pos && complete[end - 1] === 0x0d) end--;
+      lines.push({ offset: start + pos, text: complete.toString('utf8', pos, end) });
+      pos = nl + 1;
+    }
+
+    const offset = start + complete.length;
+    const headLen = Math.min(
+      HEAD_BYTES,
+      Math.max(offset, prev !== undefined && !reset ? prev.headLen : 0),
+    );
+    const cursor: Cursor = {
+      offset,
+      size,
+      mtimeMs: stat.mtimeMs,
+      headHash: hash(readRange(fd, 0, headLen)),
+      headLen,
+    };
+    return { lines, cursor, reset };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** True when the file may have new bytes: its size or mtime moved, or it shrank. */
+export function mayHaveChanged(cursor: Cursor | undefined, size: number, mtimeMs: number): boolean {
+  return size !== cursor?.size || mtimeMs !== cursor.mtimeMs;
+}
+
+const isCursor = (v: unknown): v is Cursor => {
+  if (typeof v !== 'object' || v === null) return false;
+  const c = v as Record<string, unknown>;
+  const n = (x: unknown): boolean => typeof x === 'number' && Number.isFinite(x) && x >= 0;
+  return (
+    n(c['offset']) &&
+    n(c['size']) &&
+    n(c['mtimeMs']) &&
+    n(c['headLen']) &&
+    typeof c['headHash'] === 'string' &&
+    /^[0-9a-f]{64}$/.test(c['headHash'])
+  );
+};
+
+/**
+ * Loads cursors.json. A missing file means nothing was read yet. A broken file, or an
+ * entry that doesn't check out, is dropped, so those files are read again from the start; event ids are
+ * stable, so that only costs time.
+ */
+export function loadCursors(file: string): CursorMap {
+  let value: unknown;
+  try {
+    value = JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    // Missing or unreadable: everything is read again from the start.
+    return {};
+  }
+  const out: CursorMap = {};
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return out;
+  for (const [key, c] of Object.entries(value)) if (isCursor(c)) out[key] = c;
+  return out;
+}
+
+export function saveCursors(file: string, cursors: CursorMap): void {
+  writeFileAtomic(file, `${JSON.stringify(cursors)}\n`);
+}

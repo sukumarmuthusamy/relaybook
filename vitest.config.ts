@@ -21,7 +21,15 @@ export default defineConfig({
       provider: 'v8',
       include: ['packages/*/src/**/*.ts'],
       exclude: ['**/*.test.ts'],
-      thresholds: { lines: 50, functions: 50, branches: 50, statements: 50 },
+      // Floors rise per package as each milestone lands, toward 85% lines for core,
+      // adapters and mcp, and 70% for the rest.
+      thresholds: {
+        lines: 50,
+        functions: 50,
+        branches: 50,
+        statements: 50,
+        'packages/core/src/**': { lines: 85, functions: 85, branches: 75, statements: 85 },
+      },
     },
   },
 });
