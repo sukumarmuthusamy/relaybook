@@ -3,6 +3,10 @@
 // The log never holds session text. Fields are numbers, booleans, null, or short
 // strings made of id characters; anything else is replaced with "[dropped]". Errors
 // are logged by their code only, because error messages can quote the input.
+//
+// Every string goes through the masker first, so there's no way to make a Logger that
+// skips it. A string the masker changes, or that it fails on, is dropped: a masked
+// token isn't an id, and the log has no use for one.
 
 import { renameSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -20,8 +24,8 @@ export interface LoggerOptions {
   dir: string;
   maxBytes: number;
   keep: number;
-  /** Applied to every string field that passes the id check. The masker plugs in here. */
-  mask?: (s: string) => string;
+  /** The masker. Every string field and the code go through it. */
+  mask: (s: string) => string;
   now?: () => number;
 }
 
@@ -49,13 +53,22 @@ export class Logger {
     this.write('error', code, { ...fields, err: errorCode(err) ?? name });
   }
 
+  /** The string if it's id-like and the masker leaves it alone, else DROPPED. Fails closed. */
+  private safe(value: string): string {
+    if (!SAFE_STRING.test(value)) return DROPPED;
+    try {
+      return this.options.mask(value) === value ? value : DROPPED;
+    } catch {
+      return DROPPED;
+    }
+  }
+
   private clean(fields: LogFields): Record<string, LogValue> {
     const out: Record<string, LogValue> = {};
     for (const [key, value] of Object.entries(fields)) {
       if (!SAFE_KEY.test(key)) continue;
       if (typeof value === 'string') {
-        const masked = this.options.mask ? this.options.mask(value) : value;
-        out[key] = SAFE_STRING.test(masked) ? masked : DROPPED;
+        out[key] = this.safe(value);
       } else if (typeof value === 'number') {
         out[key] = Number.isFinite(value) ? value : null;
       } else {
@@ -72,7 +85,7 @@ export class Logger {
       const line = JSON.stringify({
         at,
         level,
-        code: SAFE_STRING.test(code) ? code : DROPPED,
+        code: this.safe(code),
         ...this.clean(fields),
       });
       this.rotateIfNeeded();

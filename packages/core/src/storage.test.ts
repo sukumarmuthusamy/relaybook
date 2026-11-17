@@ -16,6 +16,8 @@ import { ConfigError, defaultConfig, loadConfig, parseConfig, saveConfig } from 
 import { appendFileSecure, retryBusy, writeFileAtomic } from './fsutil.ts';
 import { ensureHome, HomeError, resolveHome } from './home.ts';
 import { DROPPED, Logger } from './log.ts';
+import { Masker } from './mask/masker.ts';
+import { expand, seededRng } from './mask/test-support/template.ts';
 import { canonicalPath } from './paths.ts';
 
 let dir: string;
@@ -161,8 +163,11 @@ describe('log', () => {
       .split('\n')
       .map((l) => JSON.parse(l) as Record<string, unknown>);
 
+  const masker = new Masker();
+  const mask = (s: string): string => masker.mask(s);
+
   it('keeps ids and counts and drops free text', () => {
-    const log = new Logger({ dir, maxBytes: 1_000_000, keep: 2, now: () => 0 });
+    const log = new Logger({ dir, maxBytes: 1_000_000, keep: 2, mask, now: () => 0 });
     log.info('sync.done', {
       events: 12,
       session: '5959ae9d-0375-4871-b06c-8bbf10932000',
@@ -185,8 +190,37 @@ describe('log', () => {
     });
   });
 
+  it('drops id-like secrets', () => {
+    const rng = seededRng(21);
+    const key = expand('sk_live_{A24}', rng);
+    const url = expand('https://user:{A12}9@example.com', rng);
+    const log = new Logger({ dir, maxBytes: 1_000_000, keep: 2, mask });
+    log.info('sync.done', { token: key, session: url });
+    expect(readFileSync(log.file, 'utf8')).not.toContain(key.slice(8));
+    expect(lines(log.file)[0]).toMatchObject({ token: DROPPED, session: DROPPED });
+  });
+
+  it('fails closed without a working mask', () => {
+    const key = expand('sk_live_{A24}', seededRng(22));
+    // @ts-expect-error the mask is required
+    const bare = new Logger({ dir, maxBytes: 1_000_000, keep: 2 });
+    bare.info('x', { token: key });
+    const throwing = new Logger({
+      dir,
+      maxBytes: 1_000_000,
+      keep: 2,
+      mask: () => {
+        throw new Error('broken');
+      },
+    });
+    throwing.info('y', { token: key });
+    expect(readFileSync(bare.file, 'utf8')).not.toContain(key);
+    expect(lines(bare.file).map((l) => l['token'])).toEqual([DROPPED, DROPPED]);
+    expect(lines(bare.file).map((l) => l['code'])).toEqual([DROPPED, DROPPED]);
+  });
+
   it('logs errors by code, never by message', () => {
-    const log = new Logger({ dir, maxBytes: 1_000_000, keep: 2 });
+    const log = new Logger({ dir, maxBytes: 1_000_000, keep: 2, mask });
     log.error(
       'parse.failed',
       Object.assign(new Error('Unexpected token in "SECRET-TEXT"'), { code: 'EPARSE' }),
@@ -197,19 +231,19 @@ describe('log', () => {
     expect(lines(log.file).map((l) => l['err'])).toEqual(['EPARSE', 'SyntaxError']);
   });
 
-  it('passes id-like strings through the mask', () => {
+  it('drops a string the mask changes', () => {
     const log = new Logger({
       dir,
       maxBytes: 1_000_000,
       keep: 2,
       mask: (s) => s.replace(/tok_\w+/g, 'masked'),
     });
-    log.info('x', { id: 'tok_abcdef' });
-    expect(lines(log.file)[0]?.['id']).toBe('masked');
+    log.info('x', { id: 'tok_abcdef', other: 'abc' });
+    expect(lines(log.file)[0]).toMatchObject({ id: DROPPED, other: 'abc' });
   });
 
   it('rotates by size and keeps the configured number of files', () => {
-    const log = new Logger({ dir, maxBytes: 200, keep: 2 });
+    const log = new Logger({ dir, maxBytes: 200, keep: 2, mask });
     for (let i = 0; i < 40; i++) log.info('tick', { i });
     const files = readdirSync(dir).sort();
     expect(files).toEqual(['relaybook.log', 'relaybook.log.1', 'relaybook.log.2']);
@@ -217,7 +251,12 @@ describe('log', () => {
   });
 
   it('never throws, even when it cannot write', () => {
-    const log = new Logger({ dir: path.join(dir, 'file-not-dir', 'x'), maxBytes: 200, keep: 1 });
+    const log = new Logger({
+      dir: path.join(dir, 'file-not-dir', 'x'),
+      maxBytes: 200,
+      keep: 1,
+      mask,
+    });
     writeFileSync(path.join(dir, 'file-not-dir'), '');
     expect(() => {
       log.info('x');
