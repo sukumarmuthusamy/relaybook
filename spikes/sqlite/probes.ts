@@ -207,34 +207,63 @@ export const probes: Probe[] = [
     name: 'user_version migrations',
     run(ctx) {
       const path = join(ctx.dir, 'migrate.db');
-      const migrations = [
-        'CREATE TABLE events (id INTEGER PRIMARY KEY, kind TEXT)',
-        'ALTER TABLE events ADD COLUMN at TEXT',
-      ];
-      const migrate = (db: SqliteDb): number => {
-        let version = count(db, 'SELECT user_version AS n FROM pragma_user_version');
-        while (version < migrations.length) {
-          const sql = migrations[version];
-          assert.ok(sql !== undefined);
+      const version = (db: SqliteDb): number =>
+        count(db, 'SELECT user_version AS n FROM pragma_user_version');
+      // Each migration is a list of statements. The version is bumped inside the
+      // same transaction, so a failing statement must undo the bump as well.
+      const migrate = (db: SqliteDb, migrations: readonly (readonly string[])[]): number => {
+        let current = version(db);
+        while (current < migrations.length) {
+          const steps = migrations[current];
+          assert.ok(steps !== undefined);
           db.exec('BEGIN');
-          db.exec(sql);
-          version++;
-          db.exec(`PRAGMA user_version = ${String(version)}`);
-          db.exec('COMMIT');
+          try {
+            db.exec(`PRAGMA user_version = ${String(current + 1)}`);
+            for (const sql of steps) db.exec(sql);
+            db.exec('COMMIT');
+          } catch (error) {
+            db.exec('ROLLBACK');
+            throw error;
+          }
+          current++;
         }
-        return version;
+        return current;
       };
+      const good = [
+        ['CREATE TABLE events (id INTEGER PRIMARY KEY, kind TEXT)'],
+        ['ALTER TABLE events ADD COLUMN at TEXT'],
+      ];
       const first = ctx.driver.open(path);
-      assert.equal(migrate(first), 2);
+      assert.equal(migrate(first, good), 2);
       first.close();
       const second = ctx.driver.open(path);
-      assert.equal(migrate(second), 2);
+      assert.equal(migrate(second, good), 2);
       const cols = second
         .prepare('SELECT name FROM pragma_table_info(?)')
         .all('events')
         .map((r) => r['name']);
       assert.deepEqual(cols, ['id', 'kind', 'at']);
+
+      // Migration 3 creates a table, then fails on its second statement.
+      const broken = [
+        ...good,
+        ['CREATE TABLE notes (id INTEGER PRIMARY KEY)', 'INSERT INTO missing_table VALUES (1)'],
+      ];
+      assert.throws(() => migrate(second, broken), /missing_table/);
+      assert.equal(version(second), 2, 'user_version must roll back with the failed migration');
+      assert.equal(
+        count(second, "SELECT count(*) AS n FROM sqlite_master WHERE name = 'notes'"),
+        0,
+      );
       second.close();
+
+      // The rollback is durable: a fresh connection sees version 2, and a fixed
+      // migration 3 then applies cleanly.
+      const third = ctx.driver.open(path);
+      assert.equal(version(third), 2);
+      const fixed = [...good, ['CREATE TABLE notes (id INTEGER PRIMARY KEY)']];
+      assert.equal(migrate(third, fixed), 3);
+      third.close();
     },
   },
   {
