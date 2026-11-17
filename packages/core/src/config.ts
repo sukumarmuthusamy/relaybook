@@ -2,6 +2,7 @@
 
 import { readFileSync } from 'node:fs';
 import { errorCode, writeFileAtomic } from './fsutil.ts';
+import { patternRisk } from './mask/pattern.ts';
 
 export const CONFIG_SCHEMA = 1;
 
@@ -95,6 +96,8 @@ export function parseConfig(value: unknown, file = 'config.json'): Config {
         } catch {
           throw bad(file, `${where}.pattern is not a valid regular expression`);
         }
+        const risk = patternRisk(pattern);
+        if (risk !== null) throw bad(file, `${where}.pattern could be slow: ${risk}`);
         return { id, pattern };
       });
     }

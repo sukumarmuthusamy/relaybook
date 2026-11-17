@@ -46,8 +46,39 @@ describe('Masker', () => {
   });
 
   it('survives a user rule that can match the empty string', () => {
-    const m = new Masker({ userRules: [{ id: 'empty', pattern: 'x*' }] });
+    const m = new Masker({ userRules: [{ id: 'empty', pattern: 'x{0,5}' }] });
     expect(m.mask('abc')).toBe('abc');
+  });
+
+  it('refuses a session or parent id that holds a secret, and keeps opaque ids', () => {
+    const base = {
+      v: 1 as const,
+      id: eventId('claude-code', 's', 0, 0),
+      tool: 'claude-code' as const,
+      project: null,
+      at: 1,
+      maskVersion: 0,
+    };
+    const k = key(5);
+    const prompt = (session: string): RelayEvent => ({
+      ...base,
+      session,
+      kind: 'prompt',
+      text: 'x',
+    });
+    const start = (parent: string): RelayEvent => ({
+      ...base,
+      session: 's',
+      kind: 'session.start',
+      cwd: null,
+      model: null,
+      branch: null,
+      parent,
+    });
+    expect(() => masker.maskEvent(prompt(`proj-${k}`))).toThrow(/session id/);
+    expect(() => masker.maskEvent(start(k))).toThrow(/session id/);
+    const id = '5959ae9d-0375-4871-b06c-8bbf10932000.agent-ad0f6642fa790c23d';
+    expect(masker.maskEvent(prompt(id)).session).toBe(id);
   });
 
   it('merges overlapping spans into one token', () => {

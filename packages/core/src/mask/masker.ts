@@ -17,6 +17,7 @@
 
 import type { MaskedEvent, RelayEvent } from '../events.ts';
 import { mapText } from '../events.ts';
+import { patternRisk } from './pattern.ts';
 import rulesFile from './rules.json' with { type: 'json' };
 
 /** Raised when the rules get stronger, so older journal entries can be re-masked. */
@@ -275,7 +276,12 @@ export class Masker {
   private readonly ids: readonly string[];
 
   constructor(options: MaskerOptions = {}) {
-    const user = (options.userRules ?? []).map((r) => compileRule(`user-${r.id}`, r.pattern));
+    const user = (options.userRules ?? []).map((r) => {
+      // Config refuses these already; this keeps any other caller to the same bar.
+      const risk = patternRisk(r.pattern);
+      if (risk !== null) throw new Error(`user rule ${r.id} could be slow: ${risk}`);
+      return compileRule(`user-${r.id}`, r.pattern);
+    });
     this.rules = [...(options.rules ?? BUILT_IN_RULES), ...user];
     this.allow = new Set(options.allow ?? []);
     this.entropy = options.entropy ?? true;
@@ -297,8 +303,18 @@ export class Masker {
     return spans.length === 0 ? text : applySpans(text, spans);
   }
 
-  /** Masks every text field of an event and records the masking version. */
+  /**
+   * Masks every text field of an event and records the masking version. Session ids
+   * aren't text: they're kept as they are, so they must be opaque. One the masker
+   * would change is refused, and the sync drops that session rather than store it.
+   */
   maskEvent(event: RelayEvent): MaskedEvent {
+    const parent = event.kind === 'session.start' ? event.parent : null;
+    for (const id of [event.session, parent]) {
+      if (id !== null && this.mask(id) !== id) {
+        throw new Error('maskEvent: a session id looks like it holds a secret');
+      }
+    }
     const masked = mapText(event, (s) => this.mask(s));
     return { ...masked, maskVersion: this.version } as MaskedEvent;
   }

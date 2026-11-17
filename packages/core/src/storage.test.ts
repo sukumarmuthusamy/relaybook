@@ -132,6 +132,10 @@ describe('config', () => {
       },
     ],
     ['an invalid pattern', { schema: 1, mask: { rules: [{ id: 'a', pattern: '(' }] } }],
+    [
+      'a pattern that could be slow',
+      { schema: 1, mask: { rules: [{ id: 'a', pattern: '(a+)+' }] } },
+    ],
     ['an empty allow entry', { schema: 1, mask: { allow: [''] } }],
     ['a tiny log size', { schema: 1, log: { maxBytes: 10 } }],
     ['too many log files', { schema: 1, log: { keep: 100 } }],
