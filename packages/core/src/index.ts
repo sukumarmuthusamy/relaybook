@@ -26,3 +26,4 @@ export * from './search/file.ts';
 export * from './search/query.ts';
 export * from './search/search.ts';
 export * from './sync.ts';
+export * from './search/time.ts';

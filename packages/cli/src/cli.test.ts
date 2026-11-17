@@ -203,6 +203,7 @@ describe('formatting', () => {
     expect(parseAsof('2026-10-01')).toBe(Date.UTC(2026, 9, 2) - 1);
     for (const bad of ['7 days', '2026-02-30', '2026-13-01', '', '10y'])
       expect(() => parseSince(bad, now), bad).toThrow(/doesn't understand/);
+    expect(() => parseAsof('7d')).toThrow(/doesn't understand/);
   });
 
   it('shortens ids and labels projects', () => {

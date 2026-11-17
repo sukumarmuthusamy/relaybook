@@ -1,42 +1,24 @@
 // Parsing times typed on the command line, and showing stored values briefly.
 
+import { parseTime } from '@relaybook/core';
 import { CliError, EXIT } from './io.ts';
-
-const UNITS: Record<string, number> = {
-  m: 60_000,
-  h: 3_600_000,
-  d: 86_400_000,
-  w: 7 * 86_400_000,
-};
 
 /**
  * `--since`: a span back from now (`30m`, `12h`, `7d`, `2w`), a date (`2026-10-01`, the
  * start of that day in UTC) or a date and time in ISO 8601.
  */
 export function parseSince(value: string, now: number): number {
-  const span = /^(\d{1,6})([mhdw])$/.exec(value);
-  if (span?.[1] !== undefined && span[2] !== undefined) {
-    return now - Number(span[1]) * (UNITS[span[2]] ?? 0);
-  }
-  return parseDate(value, 'since', false);
+  return parseTime(value, now) ?? refuse(value, 'since');
 }
 
 /** `--asof`: a date (the end of that day in UTC) or a date and time in ISO 8601. */
 export function parseAsof(value: string): number {
-  return parseDate(value, 'asof', true);
+  // A span means nothing here, so it's refused like any other unknown value.
+  const t = /^\d+[mhdw]$/.test(value) ? null : parseTime(value, 0, true);
+  return t ?? refuse(value, 'asof');
 }
 
-function parseDate(value: string, flag: string, endOfDay: boolean): number {
-  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (day !== null) {
-    const t = Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]));
-    const back = new Date(t);
-    if (back.getUTCDate() === Number(day[3]) && back.getUTCMonth() === Number(day[2]) - 1)
-      return endOfDay ? t + 86_400_000 - 1 : t;
-  } else if (/^\d{4}-\d{2}-\d{2}T/.test(value)) {
-    const t = Date.parse(value);
-    if (Number.isFinite(t)) return t;
-  }
+function refuse(value: string, flag: string): never {
   throw new CliError(
     'usage',
     `--${flag} doesn't understand "${value}".`,
