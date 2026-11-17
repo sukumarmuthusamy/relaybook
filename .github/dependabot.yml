@@ -8,6 +8,11 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    # @types/node follows the minimum supported Node major (24). Newer majors
+    # would let code that only runs on a later Node pass typecheck.
+    ignore:
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
     groups:
       npm:
         patterns: ['*']
