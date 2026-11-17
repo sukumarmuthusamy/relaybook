@@ -1,0 +1,368 @@
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { appendEvents, deleteSession, journalFile } from '../journal.ts';
+import { SessionBuilder } from '../test-support/events.ts';
+import {
+  compareVersions,
+  databaseClass,
+  openDb,
+  sqliteInfo,
+  StoreError,
+  MIN_SQLITE,
+} from './driver.ts';
+import { migrate, schemaVersion } from './migrate.ts';
+import { didLine, fold, MAX_BODY } from './passage.ts';
+import { MIGRATIONS, SCHEMA_VERSION } from './schema.ts';
+import { deleteIndex, Store } from './store.ts';
+
+let dir: string;
+let journal: string;
+beforeEach(() => {
+  dir = mkdtempSync(path.join(tmpdir(), 'rb-store-'));
+  journal = path.join(dir, 'journal');
+});
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const indexFile = (): string => path.join(dir, 'index.db');
+
+function write(b: SessionBuilder, from = 0): void {
+  appendEvents(journal, b.tool, b.session, b.events.slice(from));
+}
+
+/** The index's content without row numbers, which depend on the order files are read. */
+function snapshot(store: Store): unknown {
+  const db = store.db;
+  return {
+    sessions: db.prepare('SELECT * FROM sessions ORDER BY tool, session').all(),
+    events: db
+      .prepare('SELECT id, kind, tool, session, project, at, path, payload FROM events ORDER BY id')
+      .all(),
+    passages: db
+      .prepare(
+        'SELECT ref, tool, session, project, first_at, last_at, prompt, body, files, tools, commands, tests, failed FROM passages ORDER BY ref',
+      )
+      .all(),
+    files: db
+      .prepare('SELECT f.key, e.id FROM file_events f JOIN events e ON e.seq = f.seq ORDER BY 1, 2')
+      .all(),
+    fts: db
+      .prepare(
+        "SELECT p.ref FROM passages_fts JOIN passages p ON p.rowid = passages_fts.rowid WHERE passages_fts MATCH 'calc OR test OR reply' ORDER BY p.ref",
+      )
+      .all(),
+  };
+}
+
+describe('driver', () => {
+  it('picks the class this Node has', () => {
+    const { name } = databaseClass();
+    expect(['Database', 'DatabaseSync']).toContain(name);
+    const Fake = (): number => 1;
+    expect(databaseClass({ Database: Fake, DatabaseSync: Object }).name).toBe('Database');
+    expect(databaseClass({ DatabaseSync: Fake }).name).toBe('DatabaseSync');
+    expect(() => databaseClass({})).toThrow(StoreError);
+  });
+
+  it('reports the SQLite version and FTS5', () => {
+    const info = sqliteInfo();
+    expect(info.fts5).toBe(true);
+    expect(compareVersions(info.version, MIN_SQLITE)).toBeGreaterThanOrEqual(0);
+  });
+
+  it('compares versions by number', () => {
+    expect(compareVersions('3.45.0', '3.9.9')).toBeGreaterThan(0);
+    expect(compareVersions('3.45', '3.45.0')).toBe(0);
+    expect(compareVersions('3.44.9', '3.45.0')).toBeLessThan(0);
+  });
+
+  it('rolls a failed transaction back', () => {
+    const db = openDb(':memory:');
+    db.exec('CREATE TABLE t (x INTEGER)');
+    expect(() =>
+      db.transaction(() => {
+        db.prepare('INSERT INTO t VALUES (1)').run();
+        throw new Error('stop');
+      }),
+    ).toThrow('stop');
+    expect(db.prepare('SELECT count(*) AS n FROM t').get()?.['n']).toBe(0);
+    db.transaction(() => db.transaction(() => db.prepare('INSERT INTO t VALUES (2)').run()));
+    expect(db.prepare('SELECT count(*) AS n FROM t').get()?.['n']).toBe(1);
+    db.close();
+    db.close();
+  });
+});
+
+describe('migrations', () => {
+  it('applies every migration once, in order', () => {
+    const db = openDb(path.join(dir, 'm.db'));
+    expect(migrate(db)).toEqual(MIGRATIONS.map((m) => m.version));
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION);
+    expect(migrate(db)).toEqual([]);
+    db.close();
+  });
+
+  it('migrates every past schema forward', () => {
+    // Each prefix of the list is a past release; migrating its index must reach the latest.
+    for (let v = 0; v <= MIGRATIONS.length; v++) {
+      const db = openDb(':memory:');
+      migrate(db, MIGRATIONS.slice(0, v));
+      expect(schemaVersion(db)).toBe(v);
+      migrate(db);
+      expect(schemaVersion(db)).toBe(SCHEMA_VERSION);
+      db.close();
+    }
+  });
+
+  it('rolls a failed migration back to the version before it', () => {
+    const file = path.join(dir, 'm.db');
+    const db = openDb(file);
+    const broken = [
+      ...MIGRATIONS,
+      { version: MIGRATIONS.length + 1, name: 'broken', sql: 'CREATE TABLE ok (x); NOT SQL' },
+    ];
+    expect(() => migrate(db, broken)).toThrow();
+    expect(schemaVersion(db)).toBe(SCHEMA_VERSION);
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'ok'").get()).toBeUndefined();
+    db.close();
+    const again = openDb(file);
+    expect(schemaVersion(again)).toBe(SCHEMA_VERSION);
+    again.close();
+  });
+
+  it('refuses an index from a newer release, and migrations out of order', () => {
+    const db = openDb(':memory:');
+    db.exec(`PRAGMA user_version = ${String(SCHEMA_VERSION + 1)}`);
+    expect(() => migrate(db)).toThrow(/knows up to/);
+    const m = MIGRATIONS[0];
+    if (m === undefined) throw new Error('no migrations');
+    expect(() => migrate(openDb(':memory:'), [{ ...m, version: 2 }])).toThrow(/out of order/);
+    db.close();
+  });
+});
+
+describe('passages', () => {
+  it('starts a passage at each prompt and folds what follows into it', () => {
+    const b = new SessionBuilder('s1')
+      .start()
+      .prompt('first question')
+      .reply('first reply')
+      .call('Edit', 'edited calc.js')
+      .edit('/work/a/calc.js')
+      .edit('/work/a/calc.js')
+      .cmd('npm test', true)
+      .call('Bash', 'ran npm test (failed)')
+      .prompt('second question')
+      .usage();
+    let open: ReturnType<typeof fold> = null;
+    const seen: ReturnType<typeof fold>[] = [];
+    b.events.forEach((e, i) => {
+      open = fold(open, e, i);
+      if (!seen.includes(open)) seen.push(open);
+    });
+    // The session start belongs to no passage; each prompt starts one.
+    expect(seen.length).toBe(3);
+    const [none, first, second] = seen;
+    expect(none).toBeNull();
+    expect(first).toMatchObject({
+      prompt: 'first question',
+      files: ['/work/a/calc.js'],
+      tools: 2,
+      commands: 1,
+      tests: 1,
+      failed: 1,
+    });
+    expect(first?.body).toBe(
+      ['first question', 'first reply', 'edited calc.js', 'npm test', 'ran npm test (failed)'].join(
+        '\n',
+      ),
+    );
+    expect(second).toMatchObject({ prompt: 'second question', body: 'second question' });
+  });
+
+  it('says what a passage did in one line', () => {
+    expect(didLine({ files: [], tools: 0, commands: 0, tests: 0, failed: 0 })).toBe(
+      'conversation only',
+    );
+    expect(didLine({ files: [], tools: 2, commands: 0, tests: 0, failed: 0 })).toBe('2 tool calls');
+    expect(
+      didLine({
+        files: ['/a/one.ts', 'C:\\b\\two.ts', 'three.ts', 'four.ts'],
+        tools: 5,
+        commands: 2,
+        tests: 1,
+        failed: 1,
+      }),
+    ).toBe('edited one.ts, two.ts, three.ts and 1 more; ran 2 commands, 1 test; 1 failed');
+  });
+
+  it('keeps the start of a very long passage', () => {
+    const b = new SessionBuilder('s1').prompt('x'.repeat(MAX_BODY - 10)).reply('y'.repeat(100));
+    let open: ReturnType<typeof fold> = null;
+    for (const [i, e] of b.events.entries()) open = fold(open, e, i);
+    expect(open?.body.length).toBe(MAX_BODY);
+  });
+});
+
+describe('Store', () => {
+  function sample(): SessionBuilder[] {
+    const a = new SessionBuilder('sess-a')
+      .start()
+      .prompt('add a calc module')
+      .reply('I added calc.js with an add function.')
+      .call('Write', 'wrote calc.js')
+      .edit('/work/a/calc.js', 'create')
+      .cmd('node --test', true)
+      .call('Bash', 'ran node --test (failed)')
+      .prompt('fix the failing test')
+      .reply('The test passes now.')
+      .edit('/work/a/Calc.test.js');
+    const child = new SessionBuilder('sess-a.agent-1').start('sess-a').prompt('list files');
+    const other = new SessionBuilder('sess-b', { project: 'proj-b', tool: 'manual' })
+      .start()
+      .prompt('reply about something else');
+    return [a, child, other];
+  }
+
+  it('indexes the journal, and an incremental index equals a rebuild', () => {
+    const [a, child, other] = sample();
+    if (a === undefined || child === undefined || other === undefined) throw new Error();
+    const inc = Store.open(indexFile());
+    // Write and index in small steps, the way syncs do.
+    const cut = 4;
+    appendEvents(journal, a.tool, a.session, a.events.slice(0, cut));
+    inc.indexSessionJournal(journal, a.tool, a.session);
+    write(child);
+    inc.indexSessionJournal(journal, child.tool, child.session);
+    write(a, cut);
+    inc.indexSessionJournal(journal, a.tool, a.session);
+    write(other);
+    inc.indexSessionJournal(journal, other.tool, other.session);
+
+    const full = Store.open(path.join(dir, 'rebuild.db'));
+    full.catchUp(journal);
+    expect(snapshot(inc)).toEqual(snapshot(full));
+
+    const stats = inc.stats();
+    expect(stats).toMatchObject({
+      schema: SCHEMA_VERSION,
+      sessions: 3,
+      events: a.events.length + child.events.length + other.events.length,
+      passages: 4,
+      byTool: { 'claude-code': 2, manual: 1 },
+    });
+    expect(stats.files).toBe(2);
+    expect(inc.children('claude-code', 'sess-a')).toEqual(['sess-a.agent-1']);
+    expect(inc.hasSession('claude-code', 'sess-a')).toBe(true);
+    inc.close();
+    full.close();
+  });
+
+  it('indexes a line written twice once', () => {
+    const [a] = sample();
+    if (a === undefined) throw new Error();
+    write(a);
+    write(a);
+    const s = Store.open(indexFile());
+    const r = s.catchUp(journal);
+    expect(r.events).toBe(a.events.length);
+    expect(r.duplicates).toBe(a.events.length);
+    expect(s.stats().events).toBe(a.events.length);
+    s.close();
+  });
+
+  it('catches up after a sync stopped between the journal and the index', () => {
+    const [a, child] = sample();
+    if (a === undefined || child === undefined) throw new Error();
+    const s = Store.open(indexFile());
+    write(a);
+    s.indexSessionJournal(journal, a.tool, a.session);
+    write(child); // not indexed: the sync stopped here
+    expect(s.hasSession(child.tool, child.session)).toBe(false);
+    s.catchUp(journal);
+    expect(s.hasSession(child.tool, child.session)).toBe(true);
+    s.close();
+  });
+
+  it('skips bad lines and leaves a torn last line for later', () => {
+    const [a] = sample();
+    if (a === undefined) throw new Error();
+    write(a);
+    const file = journalFile(journal, a.tool, a.session);
+    appendFileSync(file, 'not json\n{"v":1}\n{"half":');
+    const s = Store.open(indexFile());
+    const r = s.catchUp(journal);
+    expect(r.bad).toBe(2);
+    expect(r.events).toBe(a.events.length);
+    // The torn line is completed by the next write and then counted as bad once.
+    appendFileSync(file, '1}\n');
+    expect(s.catchUp(journal).bad).toBe(1);
+    expect(s.catchUp(journal)).toEqual({ events: 0, duplicates: 0, bad: 0 });
+    s.close();
+  });
+
+  it('drops a session whose journal file is gone, and reindexes a replaced one', () => {
+    const [a, child] = sample();
+    if (a === undefined || child === undefined) throw new Error();
+    write(a);
+    write(child);
+    const s = Store.open(indexFile());
+    s.catchUp(journal);
+    deleteSession(journal, child.tool, child.session);
+    s.catchUp(journal);
+    expect(s.hasSession(child.tool, child.session)).toBe(false);
+    expect(s.indexSessionJournal(journal, child.tool, child.session)).toBeNull();
+
+    // A shorter file than the index has read means it was replaced.
+    const file = journalFile(journal, a.tool, a.session);
+    writeFileSync(file, `${JSON.stringify(a.events[0])}\n`);
+    s.catchUp(journal);
+    expect(s.stats().events).toBe(1);
+    s.close();
+  });
+
+  it('removes a session completely', () => {
+    const [a] = sample();
+    if (a === undefined) throw new Error();
+    write(a);
+    const s = Store.open(indexFile());
+    s.catchUp(journal);
+    s.removeSession(a.tool, a.session);
+    const db = s.db;
+    for (const t of ['events', 'passages', 'sessions', 'file_events', 'journal_files'])
+      expect(db.prepare(`SELECT count(*) AS n FROM ${t}`).get()?.['n']).toBe(0);
+    expect(
+      db.prepare("SELECT count(*) AS n FROM passages_fts WHERE passages_fts MATCH 'calc'").get()?.[
+        'n'
+      ],
+    ).toBe(0);
+    s.close();
+  });
+
+  it('opens read-only only when the index exists at this version', () => {
+    expect(() => Store.open(indexFile(), { readOnly: true })).toThrow(/no index/);
+    const s = Store.open(indexFile());
+    s.setMeta('k', 'v1');
+    s.setMeta('k', 'v2');
+    expect(s.getMeta('k')).toBe('v2');
+    expect(s.getMeta('none')).toBeNull();
+    s.close();
+    const ro = Store.open(indexFile(), { readOnly: true });
+    expect(ro.getMeta('k')).toBe('v2');
+    expect(() => {
+      ro.setMeta('k', 'v3');
+    }).toThrow();
+    ro.close();
+
+    const db = openDb(indexFile());
+    db.exec('PRAGMA user_version = 99');
+    db.close();
+    expect(() => Store.open(indexFile(), { readOnly: true })).toThrow(/schema version 99/);
+    expect(() => Store.open(indexFile())).toThrow(/knows up to 1/);
+    deleteIndex(indexFile());
+    Store.open(indexFile()).close();
+  });
+});
