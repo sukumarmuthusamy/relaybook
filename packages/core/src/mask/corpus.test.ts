@@ -2,7 +2,7 @@
 // The rates are printed so CI logs show them.
 
 import { describe, expect, it } from 'vitest';
-import { Masker } from './masker.ts';
+import { BUILT_IN_SPECS, Masker } from './masker.ts';
 import { lookAlikes, positives, type Positive } from './test-support/corpus.ts';
 
 const masker = new Masker();
@@ -34,32 +34,42 @@ describe('masking corpus', () => {
     expect(neg.length).toBeGreaterThanOrEqual(300);
   });
 
-  it('catches at least 98% of positives and changes at most 1% of look-alikes', () => {
+  // A miss is a secret written to disk, so none is allowed, on any seed: a rate would
+  // let a broken rule for a small family pass.
+  it('catches every positive and changes no look-alike', () => {
     const missed = pos.filter((p) => !caught(p, masker.mask(p.text)));
     const changed = neg.filter((n) => masker.mask(n.text) !== n.text);
-    const catchRate = (pos.length - missed.length) / pos.length;
-    const fpRate = changed.length / neg.length;
-    const pct = (x: number): string => `${(x * 100).toFixed(1)}%`;
-    console.log(
-      `masking corpus: caught ${String(pos.length - missed.length)}/${String(pos.length)} (${pct(catchRate)}), ` +
-        `false positives ${String(changed.length)}/${String(neg.length)} (${pct(fpRate)})`,
+    // stdout, so the numbers show in CI logs whether or not the test passes.
+    process.stdout.write(
+      `masking corpus: caught ${String(pos.length - missed.length)}/${String(pos.length)}, ` +
+        `false positives ${String(changed.length)}/${String(neg.length)}\n`,
     );
-    for (const p of missed) console.log(`  missed ${p.family}`);
-    for (const n of changed) console.log(`  changed ${n.family}`);
-    expect(catchRate).toBeGreaterThanOrEqual(0.98);
-    expect(fpRate).toBeLessThanOrEqual(0.01);
+    expect(missed.map((p) => `${p.family}: ${p.text}`)).toEqual([]);
+    expect(changed.map((n) => `${n.family}: ${n.text}`)).toEqual([]);
   });
 
-  it('stays above the targets for other seeds too', () => {
-    for (let seed = 1; seed <= 20; seed++) {
+  it('catches every positive for other seeds too, and changes at most 1% of look-alikes', () => {
+    for (let seed = 1; seed <= 50; seed++) {
       const p = positives(seed);
       const n = lookAlikes(seed + 1000);
       const missed = p.filter((x) => !caught(x, masker.mask(x.text)));
       const changed = n.filter((x) => masker.mask(x.text) !== x.text);
-      const label = `seed ${String(seed)}: missed ${missed.map((x) => x.family).join(', ')}; changed ${changed.map((x) => x.family).join(', ')}`;
-      expect(missed.length / p.length, label).toBeLessThanOrEqual(0.02);
-      expect(changed.length / n.length, label).toBeLessThanOrEqual(0.01);
+      const label = `seed ${String(seed)}`;
+      expect(
+        missed.map((x) => `${x.family}: ${x.text}`),
+        label,
+      ).toEqual([]);
+      expect(
+        changed.length / n.length,
+        `${label}: ${changed.map((x) => x.family).join(', ')}`,
+      ).toBeLessThanOrEqual(0.01);
     }
+  });
+
+  it('has positives for every built-in rule', () => {
+    const families = new Set(pos.map((p) => p.family));
+    const ids = BUILT_IN_SPECS.map((s) => s.id);
+    expect(ids.filter((id) => !families.has(id))).toEqual([]);
   });
 
   it('is the same on every run', () => {

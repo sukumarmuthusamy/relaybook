@@ -4,6 +4,7 @@ import path from 'node:path';
 import fc from 'fast-check';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  cursorKey,
   HEAD_BYTES,
   loadCursors,
   mayHaveChanged,
@@ -156,10 +157,26 @@ describe('cursor file', () => {
     const store = path.join(dir, 'cursors.json');
     writeFileSync(file, 'a\n');
     const { cursor } = readNewLines(file, undefined);
-    saveCursors(store, { [file]: cursor });
-    expect(loadCursors(store)).toEqual({ [file]: cursor });
-    writeFileSync(store, JSON.stringify({ good: cursor, bad: { offset: -1 } }));
-    expect(Object.keys(loadCursors(store))).toEqual(['good']);
+    const key = cursorKey(file);
+    saveCursors(store, { [key]: cursor });
+    expect(loadCursors(store)).toEqual({ [key]: cursor });
+    const other = cursorKey(path.join(dir, 'other.jsonl'));
+    writeFileSync(store, JSON.stringify({ [other]: cursor, [key]: { offset: -1 } }));
+    expect(Object.keys(loadCursors(store))).toEqual([other]);
+  });
+
+  it('stores hashed keys, never paths', () => {
+    const store = path.join(dir, 'cursors.json');
+    writeFileSync(file, 'a\n');
+    const { cursor } = readNewLines(file, undefined);
+    expect(cursorKey(file)).toMatch(/^[0-9a-f]{64}$/);
+    // Another spelling of the same path gives the same key.
+    expect(cursorKey(path.join(dir, 'sub', '..', path.basename(file)))).toBe(cursorKey(file));
+    // A path used as a key is dropped rather than written.
+    saveCursors(store, { [file]: cursor, [cursorKey(file)]: cursor });
+    const text = readFileSync(store, 'utf8');
+    expect(text).not.toContain(path.basename(dir));
+    expect(Object.keys(loadCursors(store))).toEqual([cursorKey(file)]);
   });
 
   it('starts empty when the file is missing or broken', () => {

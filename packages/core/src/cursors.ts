@@ -9,6 +9,7 @@
 import { createHash } from 'node:crypto';
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { retryBusy, writeFileAtomic } from './fsutil.ts';
+import { canonicalPath, pathKey } from './paths.ts';
 
 export const HEAD_BYTES = 4096;
 
@@ -136,10 +137,25 @@ export function loadCursors(file: string): CursorMap {
   }
   const out: CursorMap = {};
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return out;
-  for (const [key, c] of Object.entries(value)) if (isCursor(c)) out[key] = c;
+  for (const [key, c] of Object.entries(value)) if (KEY.test(key) && isCursor(c)) out[key] = c;
   return out;
 }
 
+/**
+ * The key a source file's cursor is stored under: a hash of its path key, so
+ * cursors.json holds no paths. Folder names can hold names, and sometimes worse.
+ */
+export function cursorKey(file: string): string {
+  return createHash('sha256')
+    .update(pathKey(canonicalPath(file)))
+    .digest('hex');
+}
+
+const KEY = /^[0-9a-f]{64}$/;
+
+/** Saves the cursors. Only cursorKey() keys are written; any other key is dropped. */
 export function saveCursors(file: string, cursors: CursorMap): void {
-  writeFileAtomic(file, `${JSON.stringify(cursors)}\n`);
+  const out: CursorMap = {};
+  for (const [key, c] of Object.entries(cursors)) if (KEY.test(key)) out[key] = c;
+  writeFileAtomic(file, `${JSON.stringify(out)}\n`);
 }
