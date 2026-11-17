@@ -150,13 +150,20 @@ function lane(store: Store, match: string, f: Filter, newest: boolean): Candidat
     }));
 }
 
-function exists(store: Store, match: string, f: Filter): boolean {
+/** How many passages in scope match, counting no further than `cap`. */
+function countUpTo(store: Store, match: string, f: Filter, cap: number): number {
   const sql =
     f.sql === ''
-      ? 'SELECT 1 AS x FROM passages_fts WHERE passages_fts MATCH ? LIMIT 1'
-      : 'SELECT 1 AS x FROM passages_fts CROSS JOIN passages p ON p.rowid = passages_fts.rowid ' +
-        `WHERE passages_fts MATCH ?${f.sql} LIMIT 1`;
-  return store.db.prepare(sql).get(match, ...f.params) !== undefined;
+      ? 'SELECT 1 FROM passages_fts WHERE passages_fts MATCH ? LIMIT ?'
+      : 'SELECT 1 FROM passages_fts CROSS JOIN passages p ON p.rowid = passages_fts.rowid ' +
+        `WHERE passages_fts MATCH ?${f.sql} LIMIT ?`;
+  return num(
+    store.db.prepare(`SELECT count(*) AS n FROM (${sql})`).get(match, ...f.params, cap)?.['n'],
+  );
+}
+
+function exists(store: Store, match: string, f: Filter): boolean {
+  return countUpTo(store, match, f, 1) > 0;
 }
 
 /** How many passages have the term anywhere, from the FTS vocabulary. */
@@ -217,6 +224,8 @@ export function search(store: Store, text: string, options: SearchOptions = {}):
 
   // Upper bounds on each lane's match, from the vocabulary: an AND or a phrase matches
   // at most its rarest term, an OR at most the sum, and either at most the project.
+  // Only a lane whose bound is over the limit has its match counted, up to the limit,
+  // since common words can still match together, or in scope, in few passages.
   const inScope = f.scope === null ? Infinity : docFrequency(store, f.scope);
   const andSize = Math.min(inScope, ...ts.map(df));
   const orSize = Math.min(
@@ -224,15 +233,23 @@ export function search(store: Store, text: string, options: SearchOptions = {}):
     some.reduce((n, t) => n + df(t), 0),
   );
   const rankLimit = options.rankLimit ?? RANK_LIMIT;
+  const tooMany = (match: string, bound: number): boolean =>
+    bound > rankLimit && countUpTo(store, match, f, rankLimit + 1) > rankLimit;
 
   const lanes = new Map<LaneName, Candidate[]>();
-  lanes.set('all', lane(store, inText(allOf(ts)), f, andSize > rankLimit));
+  const every = inText(allOf(ts));
+  const manyHaveAll = tooMany(every, andSize);
+  lanes.set('all', lane(store, every, f, manyHaveAll));
   if (ts.length > 1) {
+    const any = inText(anyOf(some));
     if (some.length > 1 || some.length < ts.length)
-      lanes.set('any', lane(store, inText(anyOf(some)), f, orSize > rankLimit));
-    lanes.set('phrase', lane(store, inText(phrase(ts)), f, andSize > rankLimit));
+      lanes.set('any', lane(store, any, f, tooMany(any, orSize)));
+    // A phrase matches no more passages than all its terms do.
+    const near = inText(phrase(ts));
+    lanes.set('phrase', lane(store, near, f, manyHaveAll && tooMany(near, andSize)));
   }
-  lanes.set('files', lane(store, ftsQuery('files', anyOf(some), f), f, orSize > rankLimit));
+  const inPaths = ftsQuery('files', anyOf(some), f);
+  lanes.set('files', lane(store, inPaths, f, tooMany(inPaths, orSize)));
 
   const pool = new Map<number, Candidate>();
   for (const list of lanes.values()) for (const c of list) pool.set(c.rowid, c);

@@ -129,6 +129,56 @@ describe('search', () => {
     expect(r.hits).toHaveLength(10);
   });
 
+  it('ranks by relevance when the terms are common but few passages match', () => {
+    const d = mkdtempSync(path.join(tmpdir(), 'rb-rank-'));
+    const s = Store.open(path.join(d, 'index.db'));
+    try {
+      // "alpha" and "beta" are each in more passages than the rank limit, but only 11
+      // have both. The oldest has them ten times; the newer ten have them once.
+      const strong = Array.from({ length: 10 }, () => 'alpha beta').join(' ');
+      s.indexEvents([
+        ...new SessionBuilder('old', { project: 'proj-a', at: T0 }).start().prompt(strong).events,
+        ...prompts([
+          ['proj-a', 10, 'alpha beta once'],
+          ['proj-a', 20, 'alpha only'],
+          ['proj-a', 20, 'beta only'],
+        ]),
+      ]);
+      const r = search(s, 'alpha beta', { project: 'proj-a', rankLimit: 15, limit: 3 });
+      expect(r.hits[0]?.session).toBe('old');
+      expect(r.hits[0]?.lanes).toEqual(expect.arrayContaining(['all', 'phrase']));
+    } finally {
+      s.close();
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  it('ranks by relevance when a filter leaves few matches', () => {
+    const d = mkdtempSync(path.join(tmpdir(), 'rb-rank-'));
+    const s = Store.open(path.join(d, 'index.db'));
+    try {
+      const at = (n: number): { project: string; tool: 'manual'; at: number } => ({
+        project: 'proj-a',
+        tool: 'manual',
+        at: T0 + n,
+      });
+      s.indexEvents([
+        ...new SessionBuilder('old', at(0)).start().prompt('gamma gamma gamma gamma').events,
+        ...new SessionBuilder('new', at(1)).start().prompt('gamma and other words here').events,
+        ...prompts([['proj-a', 20, 'gamma']]),
+      ]);
+      const r = search(s, 'gamma', { allProjects: true, tool: 'manual', rankLimit: 5 });
+      // First in the all lane by relevance, second in the recent lane. Ranked newest
+      // first, it would be second in both.
+      const old = r.hits.find((h) => h.session === 'old');
+      expect(old?.score).toBeCloseTo(1 / (RRF_K + 1) + 1 / (RRF_K + 2), 6);
+      expect(r.hits.map((h) => h.session).sort()).toEqual(['new', 'old']);
+    } finally {
+      s.close();
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+
   it('keeps a project whose id is a path to that project', () => {
     const d = mkdtempSync(path.join(tmpdir(), 'rb-scope-'));
     const s = Store.open(path.join(d, 'index.db'));
