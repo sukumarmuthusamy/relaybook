@@ -1,0 +1,11 @@
+{
+  "name": "@relaybook/spike-sqlite",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Experiments with node:sqlite and FTS5. Not shipped.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  }
+}
