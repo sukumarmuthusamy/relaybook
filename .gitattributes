@@ -1,0 +1,18 @@
+# Store text with LF and check it out with LF on every OS. This overrides
+# core.autocrlf, which Git for Windows often sets to true system-wide.
+* text=auto eol=lf
+
+# Windows scripts need CRLF to run reliably under cmd.exe.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Tool fixtures must stay byte-exact, including any CRLF samples.
+fixtures/** -text
+
+*.png binary
+*.gif binary
+*.jpg binary
+*.webp binary
+*.ico binary
+*.mp4 binary
+*.woff2 binary

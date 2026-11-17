@@ -1,0 +1,50 @@
+# Dependencies and build output
+node_modules/
+dist/
+*.tsbuildinfo
+.cache/
+.vitest-cache/
+
+# Test and benchmark output
+coverage/
+playwright-report/
+test-results/
+bench/results/local/
+*.log
+npm-debug.log*
+
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+
+# Local Relaybook state when dogfooding in this repo
+.relaybook/local/
+
+# Local agent instructions and tool state. These are per-developer and
+# never part of the published source.
+/.internal/
+/CLAUDE.md
+/AGENTS.md
+/GEMINI.md
+CLAUDE.local.md
+/.claude/
+/.codex/
+/.cursor/
+/.gemini/
+/.agents/
+/.windsurf/
+/.mcp.json
+/.github/copilot-instructions.md
