@@ -100,7 +100,8 @@ export function fold(
     case 'command':
       p.commands++;
       if (event.isTest) p.tests++;
-      addBody(p, event.cmd);
+      // A command is often in the tool call just before it; once is enough for search.
+      if (!p.body.endsWith(event.cmd)) addBody(p, event.cmd);
       break;
     case 'session.start':
     case 'usage':
