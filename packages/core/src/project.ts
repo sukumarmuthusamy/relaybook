@@ -139,6 +139,12 @@ export class ProjectResolver {
     this.gitAsync = gitAsync !== undefined ? gitAsync : git === runGit ? runGitAsync : null;
   }
 
+  /** Records what was found for `cwd` elsewhere (a prefetch), unless it is known already. */
+  seed(cwd: string, info: ProjectInfo): void {
+    const key = pathKey(canonicalPath(cwd));
+    if (!this.cache.has(key)) this.cache.set(key, info);
+  }
+
   /** Resolves `cwd` ahead of time without blocking, so a later `resolve` finds it. */
   async prime(cwd: string): Promise<void> {
     if (this.gitAsync === null) return;

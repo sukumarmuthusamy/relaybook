@@ -259,24 +259,65 @@ export interface GitState {
   commits: CommitLine[] | null;
 }
 
+/** What `git status` is asked, the same for a packet and for a prefetch. */
+export const STATUS_ARGS: readonly string[] = [
+  'status',
+  '--porcelain=v1',
+  '-z',
+  '--untracked-files=normal',
+  '--ignore-submodules=all',
+];
+
+/** How many of the newest commits a prefetch reads, without knowing yet which are wanted. */
+export const RECENT_COMMITS = 200;
+
+/** The log a prefetch runs: the newest commits, with no time window. */
+export const RECENT_LOG_ARGS: readonly string[] = [
+  'log',
+  '-z',
+  '--no-decorate',
+  '--format=%H%x1f%ct%x1f%s',
+  '-n',
+  String(RECENT_COMMITS),
+  'HEAD',
+];
+
+/** Git output asked for before it was known to be needed, so it can run beside other work. */
+export interface GitAhead {
+  status: Promise<string | null>;
+  /** The output of `RECENT_LOG_ARGS`. */
+  recent: Promise<string | null>;
+}
+
+function inWindow(commits: CommitLine[], from: number, to: number): CommitLine[] {
+  return commits
+    .filter((c) => c.at >= from - 1000 && c.at <= to + 1000)
+    .sort((a, b) => b.at - a.at)
+    .slice(0, MAX_COMMITS);
+}
+
+/**
+ * The newest commits answer for the window when they hold the whole history, or reach back
+ * past the window's start; otherwise the commits wanted may be older than any of them.
+ */
+function recentCovers(all: CommitLine[], from: number): boolean {
+  return all.length < RECENT_COMMITS || all.some((c) => c.at < from - 1000);
+}
+
 /**
  * The uncommitted files in `cwd`, and up to five commits made between `from` and `to`
- * (ms UTC), newest first. The two calls run at the same time.
+ * (ms UTC), newest first. The two calls run at the same time. With `ahead`, output that
+ * was asked for earlier is used instead of asking again: the status as it is, and the
+ * recent log when it covers the window (otherwise the windowed log is run as usual).
  */
 export async function gitState(
   git: AsyncGit,
   cwd: string,
   from: number,
   to: number,
+  ahead?: GitAhead,
 ): Promise<GitState> {
-  const [status, log] = await Promise.all([
-    git(cwd, [
-      'status',
-      '--porcelain=v1',
-      '-z',
-      '--untracked-files=normal',
-      '--ignore-submodules=all',
-    ]),
+  const windowed = (): Promise<string | null> =>
     git(cwd, [
       'log',
       '-z',
@@ -287,16 +328,21 @@ export async function gitState(
       '-n',
       String(MAX_COMMITS * 4),
       'HEAD',
-    ]),
-  ]);
-  return {
-    uncommitted: status === null ? null : parseStatus(status),
-    commits:
-      log === null
-        ? null
-        : parseLog(log)
-            .filter((c) => c.at >= from - 1000 && c.at <= to + 1000)
-            .sort((a, b) => b.at - a.at)
-            .slice(0, MAX_COMMITS),
+    ]);
+  const commitsOf = async (): Promise<CommitLine[] | null> => {
+    if (ahead !== undefined) {
+      const out = await ahead.recent;
+      if (out !== null) {
+        const all = parseLog(out);
+        if (recentCovers(all, from)) return inWindow(all, from, to);
+      }
+    }
+    const out = await windowed();
+    return out === null ? null : inWindow(parseLog(out), from, to);
   };
+  const [status, commits] = await Promise.all([
+    ahead === undefined ? git(cwd, STATUS_ARGS) : ahead.status,
+    commitsOf(),
+  ]);
+  return { uncommitted: status === null ? null : parseStatus(status), commits };
 }

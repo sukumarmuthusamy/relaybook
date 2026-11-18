@@ -21,6 +21,7 @@ import type { Row, SqlValue } from '../store/driver.ts';
 import { eventFromRow, Store } from '../store/store.ts';
 import type { AsyncGit } from './git.ts';
 import { gitState, runGitHardened } from './git.ts';
+import type { GitPrefetch } from './prefetch.ts';
 import type { LiveRead } from './live.ts';
 import { LIVE_READ_CAP, liveRead } from './live.ts';
 import type {
@@ -81,6 +82,11 @@ export interface HandoffOptions {
   tool?: Tool;
   now?: () => number;
   git?: AsyncGit;
+  /**
+   * Git work for `cwd` that was started earlier. It's used for the asking folder when `git`
+   * isn't replaced, and ignored for any other folder.
+   */
+  prefetch?: GitPrefetch;
   projects?: ProjectResolver;
   liveReadCap?: number;
   ambiguityWindowMs?: number;
@@ -193,15 +199,27 @@ class Builder {
     return ex?.tool !== r.tool || ex.session !== r.session;
   }
 
-  /** Top-level sessions of a project, newest first by the index. */
-  projectSessions(project: string): SessionRow[] {
-    return this.store.db
-      .prepare(
-        'SELECT * FROM sessions WHERE project = ? AND parent IS NULL ORDER BY last_at DESC, tool, session',
-      )
-      .all(project)
-      .map(sessionRow)
-      .filter((r): r is SessionRow => r !== null && this.allowed(r));
+  /**
+   * Top-level sessions of a project, newest first by the index, at most `limit` of the
+   * ones that are allowed. The index is read a page at a time, so a project with a
+   * thousand sessions costs about what one with a page does.
+   */
+  projectSessions(project: string, limit = Number.POSITIVE_INFINITY): SessionRow[] {
+    const PAGE = 50;
+    const query = this.store.db.prepare(
+      'SELECT * FROM sessions WHERE project = ? AND parent IS NULL ORDER BY last_at DESC, tool, session LIMIT ? OFFSET ?',
+    );
+    const out: SessionRow[] = [];
+    for (let offset = 0; out.length < limit; offset += PAGE) {
+      const rows = query.all(project, PAGE, offset);
+      for (const row of rows) {
+        const r = sessionRow(row);
+        if (r !== null && this.allowed(r)) out.push(r);
+        if (out.length >= limit) break;
+      }
+      if (rows.length < PAGE) break;
+    }
+    return out;
   }
 
   /** Top-level sessions in any project whose id starts with `prefix`. */
@@ -373,11 +391,16 @@ class Builder {
     const here = pathKey(canonicalPath(this.o.cwd)) === pathKey(canonicalPath(cwd));
     const id = here ? this.currentProject() : this.o.masker.mask(this.projects.resolve(cwd).id);
     if (id !== project) return none;
+    const ahead =
+      here && this.o.git === undefined && this.o.prefetch?.cwd === this.o.cwd
+        ? this.o.prefetch
+        : undefined;
     return gitState(
       this.o.git ?? runGitHardened,
       cwd,
       from - COMMIT_SLACK_MS,
       to + COMMIT_SLACK_MS,
+      ahead,
     );
   }
 }
@@ -402,7 +425,7 @@ const listed = (c: Candidate): HandoffCandidate => ({
  * and a StoreError when there's no index.
  */
 function gather(b: Builder): Candidate[] {
-  const rows = b.projectSessions(b.currentProject()).slice(0, MAX_CANDIDATES);
+  const rows = b.projectSessions(b.currentProject(), MAX_CANDIDATES);
   const candidates: Candidate[] = [];
   rows.forEach((r, i) => {
     const c = b.candidate(r, i < LIVE_CANDIDATES);
@@ -424,7 +447,8 @@ export function listHandoffCandidates(o: HandoffOptions): HandoffCandidate[] {
 export async function buildHandoff(opts: HandoffOptions): Promise<HandoffResult> {
   // The folder's project is found with its git calls started together, not one after the other.
   const projects = opts.projects ?? new ProjectResolver();
-  await projects.prime(opts.cwd);
+  if (opts.prefetch !== undefined) projects.seed(opts.cwd, await opts.prefetch.project);
+  else await projects.prime(opts.cwd);
   const o: HandoffOptions = { ...opts, projects };
   const store = Store.open(o.home.index, { readOnly: true });
   try {

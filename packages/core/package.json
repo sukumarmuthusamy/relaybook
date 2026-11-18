@@ -13,6 +13,16 @@
       "source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./start": {
+      "source": "./src/start.ts",
+      "types": "./dist/start.d.ts",
+      "default": "./dist/start.js"
+    },
+    "./prefetch": {
+      "source": "./src/handoff/prefetch.ts",
+      "types": "./dist/handoff/prefetch.d.ts",
+      "default": "./dist/handoff/prefetch.js"
     }
   },
   "files": [

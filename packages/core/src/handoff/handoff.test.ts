@@ -24,6 +24,7 @@ import { Store } from '../store/store.ts';
 import { sync } from '../sync.ts';
 import type { HandoffOptions } from './build.ts';
 import { buildHandoff, HandoffError } from './build.ts';
+import { GitPrefetch } from './prefetch.ts';
 import type { AsyncGit } from './git.ts';
 import type { HandoffResult } from './packet.ts';
 
@@ -258,6 +259,29 @@ describe('choosing the session', () => {
     expect(chosen(gone).from.session).toBe(ID_A);
   });
 
+  it('finds the sessions that are allowed even when many newer ones are not', async () => {
+    const { cc, codex } = setup();
+    const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    // Ten older Claude Code sessions, then 120 newer Codex ones: more than two pages of the
+    // index lie between the newest session and the first one a `tool` filter allows.
+    for (let i = 1; i <= 10; i++)
+      put('claude-code', id(i), ['0 start', `1 prompt cc ${String(i)}`, `${String(i * 20)} reply`]);
+    for (let i = 1; i <= 120; i++)
+      put('codex', id(1000 + i), [
+        '0 start',
+        `1 prompt codex ${String(i)}`,
+        `${String(100 + i)} reply`,
+      ]);
+    const r = await run([cc, codex], { tool: 'claude-code' });
+    expect(r.candidates).toHaveLength(10);
+    expect(r.candidates.every((c) => c.tool === 'claude-code')).toBe(true);
+    expect(chosen(r).from.session).toBe(id(10));
+    // Without a filter only twenty are looked at, the newest.
+    const all = await run([cc, codex], {}, false);
+    expect(all.candidates).toHaveLength(20);
+    expect(all.candidates[0]?.session).toBe(id(1120));
+  });
+
   it('is the same for the same inputs, whatever order the adapters come in', async () => {
     await fc.assert(
       fc.asyncProperty(
@@ -441,6 +465,37 @@ describe('git in the packet', () => {
     expect(p.uncommitted?.map((u) => u.status)).toEqual([' M', '??']);
     expect(p.commits).toHaveLength(1);
     expect(JSON.stringify(p)).not.toContain(secret);
+  });
+
+  it('uses git work started earlier for the asking folder, and runs nothing else', async () => {
+    const { cc } = setup();
+    put('claude-code', ID_A, ['0 start', '1 prompt one', '10 reply a']);
+    const calls: string[][] = [];
+    const sha = 'a'.repeat(40);
+    const git: AsyncGit = (cwd, args) => {
+      calls.push([cwd, ...args]);
+      if (args[0] === 'status') return Promise.resolve(' M src/a.ts\0');
+      const at = String(Math.floor((T0 + 5 * MIN) / 1000));
+      return Promise.resolve(`${sha}\u001f${at}\u001ffix it\0`);
+    };
+    const prefetch = new GitPrefetch(work, git, () => Promise.resolve(null));
+    expect(calls.map((c) => c[1])).toEqual(['status', 'log']);
+    sync({ home, adapters: [cc], masker, log, projects, now: () => T0 + 1000 * MIN });
+    const p = chosen(
+      await buildHandoff({
+        home,
+        adapters: [cc],
+        masker,
+        cwd: work,
+        now: () => T0 + 1000 * MIN,
+        projects,
+        prefetch,
+      }),
+    );
+    // Two calls were made, both before the handoff was asked for; it asked for no more.
+    expect(calls).toHaveLength(2);
+    expect(p.uncommitted).toEqual([{ path: 'src/a.ts', status: ' M' }]);
+    expect(p.commits?.map((c) => c.subject)).toEqual(['fix it']);
   });
 
   it('is "not available" when git fails, or the folder is gone', async () => {

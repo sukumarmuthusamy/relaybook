@@ -11,7 +11,7 @@ export {
   MIN_PREFIX,
   oneLine,
 } from './build.ts';
-export type { AsyncGit, CommitLine, GitState, Uncommitted } from './git.ts';
+export type { AsyncGit, CommitLine, GitAhead, GitState, Uncommitted } from './git.ts';
 export {
   GIT_MAX_BYTES,
   GIT_SAFE_CONFIG,
@@ -22,9 +22,11 @@ export {
   MAX_COMMITS,
   parseLog,
   parseStatus,
+  RECENT_COMMITS,
   repoConfigRisk,
   runGitHardened,
 } from './git.ts';
+export { GitPrefetch } from './prefetch.ts';
 export type { LiveRead, LiveReadOptions } from './live.ts';
 export { LIVE_READ_CAP, liveRead } from './live.ts';
 export type {
