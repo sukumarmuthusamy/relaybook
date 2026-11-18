@@ -1,9 +1,18 @@
 // The relaybook command: argument parsing and dispatch.
 
-import { VERSION } from '@relaybook/core';
+import { isTool, MIN_BUDGET, TOOLS, VERSION } from '@relaybook/core';
 import { parseArgs } from 'node:util';
-import type { Output, SearchArgs } from './commands.ts';
-import { runRebuild, runSearch, runStatus, runSync } from './commands.ts';
+import type { HandoffArgs, Output, SearchArgs } from './commands.ts';
+import {
+  HANDOFF_BUDGET,
+  MAX_HANDOFF_BUDGET,
+  runFile,
+  runHandoff,
+  runRebuild,
+  runSearch,
+  runStatus,
+  runSync,
+} from './commands.ts';
 import type { Context } from './context.ts';
 import { createContext } from './context.ts';
 import { runDoctor } from './doctor.ts';
@@ -25,7 +34,16 @@ Commands:
       --since <when>   Only records active since then: 7d, 12h, or 2026-10-01.
       --asof <date>    Only records that existed on that date.
       --limit <n>      Results to show (default 10, at most 50).
-  status               What's stored, the last sync, and recent errors.
+  handoff              Where the last session in this project left off, to continue it
+                       here. Everything printed or copied is masked.
+      --session <id>   Hand off from this session (a full id or a prefix of 8 or more).
+      --list           List the sessions in this project that could be handed off.
+      --copy           Put the packet, fenced, on the clipboard.
+      --tool <name>    Only sessions from this tool.
+      --budget <n>     Size in estimated tokens (default 1500, from 300 to 20000).
+  file <path>          Past edits of a file, and the commands that named it.
+      --all            Look in every project.
+  status              What's stored, the last sync, and recent errors.
   doctor               Check the setup. Prints a fix line for each problem.
   mcp                  Start the MCP server on stdin and stdout.
 
@@ -125,11 +143,55 @@ export async function main(
         if (typeof asof === 'string') a.asof = parseAsof(asof);
         const limit = values['limit'];
         if (typeof limit === 'string') {
-          if (!/^\d{1,3}$/.test(limit) || Number(limit) < 1)
+          if (!/^\d{1,3}$/.test(limit) || Number(limit) < 1 || Number(limit) > 50)
             throw usageError('--limit takes a number from 1 to 50.');
           a.limit = Number(limit);
         }
         return print(io, runSearch(createContext(io), a), json);
+      }
+      case 'handoff': {
+        const { values } = parse(rest, {
+          session: { type: 'string' },
+          tool: { type: 'string' },
+          list: { type: 'boolean' },
+          copy: { type: 'boolean' },
+          budget: { type: 'string' },
+        });
+        if (values['help'] === true) return help(io);
+        const a: HandoffArgs = {
+          list: values['list'] === true,
+          copy: values['copy'] === true,
+          budget: HANDOFF_BUDGET,
+        };
+        if (a.list && a.copy) throw usageError('--list and --copy can not be used together.');
+        const session = values['session'];
+        if (typeof session === 'string') {
+          if (!/^[A-Za-z0-9._-]{1,200}$/.test(session))
+            throw usageError('--session takes a session id, or the start of one.');
+          a.session = session;
+        }
+        const tool = values['tool'];
+        if (typeof tool === 'string') {
+          if (!isTool(tool)) throw usageError(`--tool takes one of: ${TOOLS.join(', ')}.`);
+          a.tool = tool;
+        }
+        const budget = values['budget'];
+        if (typeof budget === 'string') {
+          const n = Number(budget);
+          if (!/^\d{1,5}$/.test(budget) || n < MIN_BUDGET || n > MAX_HANDOFF_BUDGET)
+            throw usageError(
+              `--budget takes a number from ${String(MIN_BUDGET)} to ${String(MAX_HANDOFF_BUDGET)}.`,
+            );
+          a.budget = n;
+        }
+        return print(io, await runHandoff(createContext(io), a), json);
+      }
+      case 'file': {
+        const { values, positionals } = parse(rest, { all: { type: 'boolean' } }, true);
+        if (values['help'] === true) return help(io);
+        const file = positionals.join(' ').trim();
+        if (file === '') throw usageError('file needs the path of a file.');
+        return print(io, runFile(createContext(io), file, values['all'] === true), json);
       }
       case 'mcp': {
         const { values } = parse(rest, {});

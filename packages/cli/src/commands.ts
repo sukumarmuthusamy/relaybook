@@ -1,11 +1,16 @@
 // sync, rebuild, search and status.
 
-import type { SearchResult } from '@relaybook/core';
+import type { FileHistory, Produced, SearchResult, Tool } from '@relaybook/core';
 import {
+  estimateTokens,
+  fileHistory,
+  HandoffError,
   listJournal,
   LockBusyError,
   META_LAST_SYNC,
+  produceHandoff,
   rebuild,
+  renderHandoff,
   search,
   Store,
   StoreError,
@@ -13,6 +18,7 @@ import {
 } from '@relaybook/core';
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { copyToClipboard } from './clipboard.ts';
 import type { Context } from './context.ts';
 import { currentProject } from './context.ts';
 import { plural, projectLabel, shortSession, when } from './format.ts';
@@ -239,4 +245,125 @@ export function runStatus(ctx: Context): Output {
     },
     text,
   };
+}
+
+export interface HandoffArgs {
+  session?: string;
+  tool?: Tool;
+  list: boolean;
+  copy: boolean;
+  budget: number;
+}
+
+/** The default size of a handoff printed or copied, in estimated tokens. */
+export const HANDOFF_BUDGET = 1_500;
+export const MAX_HANDOFF_BUDGET = 20_000;
+
+export async function runHandoff(
+  ctx: Context,
+  a: HandoffArgs,
+  copy: typeof copyToClipboard = copyToClipboard,
+): Promise<Output> {
+  const at = ctx.io.now();
+  const o = {
+    home: ctx.home,
+    adapters: ctx.adapters(),
+    masker: ctx.masker,
+    cwd: ctx.io.cwd,
+    now: () => at,
+    projects: ctx.projects,
+    target: 'terminal' as const,
+    budgetTokens: a.budget,
+    pick: 'cli' as const,
+    list: a.list,
+    ...(a.session === undefined ? {} : { session: a.session }),
+    ...(a.tool === undefined ? {} : { tool: a.tool }),
+  };
+  let made: Produced;
+  try {
+    made = await produceHandoff(o);
+  } catch (err) {
+    if (err instanceof StoreError) throw new CliError(err.code, err.message, err.fix);
+    if (err instanceof HandoffError) {
+      const same =
+        err.matches.length === 0
+          ? ''
+          : ` ${err.matches.map((m) => `${m.tool} ${m.session}`).join(', ')}.`;
+      throw new CliError('session', `${err.message}${same}`, err.fix, EXIT.usage);
+    }
+    throw err;
+  }
+  const text = made.text.split('\n').map(printable);
+  const json: Record<string, unknown> =
+    made.status === 'list'
+      ? { status: 'list', candidates: made.candidates }
+      : made.status === 'chosen' && made.result.status === 'chosen'
+        ? { status: 'chosen', packet: made.result.packet, candidates: made.result.candidates }
+        : { status: made.status, candidates: made.result.candidates };
+  if (!a.copy) return { json, text };
+  if (made.status !== 'chosen' || made.result.status !== 'chosen') {
+    text.push(
+      'Nothing was copied: there is no packet to copy.',
+      'Choose a session first: relaybook handoff --session <session id> --copy',
+    );
+    return { json: { ...json, copied: false }, text, exit: EXIT.usage };
+  }
+  const forClipboard = renderHandoff(made.result.packet, {
+    target: 'clipboard',
+    budgetTokens: a.budget,
+    masker: ctx.masker,
+    now: at,
+  });
+  const r = copy(forClipboard, { platform: process.platform, env: ctx.io.env });
+  if (!r.ok)
+    throw new CliError(
+      'clipboard',
+      r.reason === 'none'
+        ? 'No clipboard tool was found.'
+        : 'The clipboard tool did not accept the text.',
+      r.reason === 'none'
+        ? 'Install wl-copy, xclip or xsel, or run `relaybook handoff` without --copy and copy the text.'
+        : 'Run `relaybook handoff` without --copy and copy the text yourself.',
+    );
+  text.push(
+    `Copied to the clipboard with ${r.via} (about ${String(estimateTokens(forClipboard))} tokens).`,
+  );
+  return { json: { ...json, copied: true, via: r.via }, text };
+}
+
+export function runFile(ctx: Context, file: string, all: boolean): Output {
+  const store = openIndex(ctx);
+  let h: FileHistory;
+  const project = currentProject(ctx);
+  try {
+    h = fileHistory(store, ctx.masker.mask(file), { project, allProjects: all });
+  } finally {
+    store.close();
+  }
+  const s = styleFor(ctx.io);
+  const text: string[] = [];
+  const scope = all ? 'any project' : 'this project';
+  if (h.edits.length === 0) {
+    text.push(`No edits of ${printable(h.query)} are on record in ${scope}.`);
+    if (!all) text.push('Add --all to look in every project.');
+  } else {
+    text.push(
+      s.bold(
+        `${plural(h.edits.length, 'edit')} of ${printable(h.query)} in ${plural(h.sessions.length, 'session')}, newest first:`,
+      ),
+    );
+    if (h.paths.length > 1) text.push(`Matching paths: ${h.paths.map(printable).join(', ')}`);
+    for (const e of h.edits)
+      text.push(
+        `  ${when(e.at)}  ${e.tool}  ${shortSession(e.session)}  ${e.op}${e.reverted ? ' (reverted)' : ''}  ${printable(e.path)}${e.ref === null ? '' : s.dim(`  ref ${e.ref}`)}`,
+      );
+    if (h.commands.length > 0) {
+      text.push('Commands in those sessions that name the file:');
+      for (const c of h.commands)
+        text.push(
+          `  ${when(c.at)}  ${shortSession(c.session)}  ${c.exit === null ? 'exit ?' : `exit ${String(c.exit)}`}${c.isTest ? '  test' : ''}  ${printable(clip(c.cmd, 120))}`,
+        );
+    }
+  }
+  return { json: { project, scope: all ? 'all' : 'project', ...h }, text };
 }
