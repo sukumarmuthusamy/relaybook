@@ -326,6 +326,60 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+  # The built hook entry as a tool runs it (a child process, JSON on stdin), timed against
+  # `node -e ""` in the same job. Windows and Linux gate on the approved limits (overhead over
+  # bare node, and a ceiling, p95); macOS is reported. A miss is measured once more, and the
+  # raw numbers of both runs are in the artifact. Manual runs add the 10,000-session store,
+  # reported only.
+  hooks-timing:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    env:
+      RESULT: hooks-${{ matrix.os }}.json
+      RESULT_LARGE: hooks-${{ matrix.os }}-10k.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - shell: bash
+        run: |
+          set -uo pipefail
+          node --conditions=source --disable-warning=ExperimentalWarning bench/hooks.ts --sessions 1000 --out "$RESULT" > hooks.txt 2> hooks.err
+          status=$?
+          cat hooks.err hooks.txt
+          { echo '```'; cat hooks.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          set -uo pipefail
+          node --conditions=source --disable-warning=ExperimentalWarning bench/hooks.ts --sessions 10000 --report-only --start-only --out "$RESULT_LARGE" > hooks-large.txt 2> hooks-large.err
+          status=$?
+          cat hooks-large.err hooks-large.txt
+          { echo '```'; cat hooks-large.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: hooks-${{ matrix.os }}
+          path: hooks-${{ matrix.os }}*.json
+          if-no-files-found: warn
+          retention-days: 30
+
   spike-sqlite:
     needs: changes
     if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.spikes == 'true'
@@ -460,6 +514,7 @@ jobs:
         build,
         mask-corpus,
         bench,
+        hooks-timing,
         spike-sqlite,
         spike-sqlite-native,
         spike-startup,

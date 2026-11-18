@@ -32,6 +32,8 @@ import { claudeTranscript, corpus, END, sessionEvents } from './corpus.ts';
 
 // What ships is the bundle; `--unbundled` times the per-file build for comparison.
 const UNBUNDLED = process.argv.includes('--unbundled');
+// `--report-only` times and prints, and judges nothing (the larger stores on a manual run).
+const REPORT_ONLY = process.argv.includes('--report-only');
 const HOOK = path.join(
   import.meta.dirname,
   UNBUNDLED ? '../packages/hooks/dist/hook.js' : '../packages/hooks/dist/bundle/hook.js',
@@ -248,6 +250,8 @@ export interface Row extends Timing {
   gate: 'fast' | 'start' | null;
   overhead: number | null;
   ok: boolean | null;
+  /** When the first run missed a gate: the second run's numbers. The first run's stay above. */
+  retry?: { p95: number; overhead: number };
 }
 
 /** Removes a scratch folder; a background sync that has not quite finished may still hold it. */
@@ -262,7 +266,7 @@ function cleanUp(dir: string): void {
 
 function judge(t: Timing, bare: Timing, gate: 'fast' | 'start' | null): Row {
   const g =
-    gate === null
+    gate === null || REPORT_ONLY
       ? null
       : process.platform === 'win32'
         ? GATES[gate].win32
@@ -363,6 +367,7 @@ function main(): number {
       keep: { type: 'boolean', default: false },
       'start-only': { type: 'boolean', default: false },
       unbundled: { type: 'boolean', default: false },
+      'report-only': { type: 'boolean', default: false },
     },
   });
   if (!existsSync(HOOK)) throw new Error('Build first: npm run build');
@@ -383,14 +388,18 @@ function main(): number {
     process.stderr.write('a gate was missed; measuring once more\n');
     const again = run(args);
     // A gate fails only when both runs miss it.
-    rows = rows.map((r, i) =>
-      r.ok === false && again[i]?.ok === false ? r : { ...r, ok: r.ok === false ? true : r.ok },
-    );
+    rows = rows.map((r, i) => {
+      const a = again[i];
+      if (r.ok !== false || a === undefined || a.overhead === null) return r;
+      const retry = { p95: a.p95, overhead: a.overhead };
+      return a.ok === false ? { ...r, retry } : { ...r, ok: true, retry };
+    });
   }
   const report = {
     platform: process.platform,
     node: process.version,
     bundled: !UNBUNDLED,
+    reportOnly: REPORT_ONLY,
     runs: args.runs,
     sessions: args.sessions,
     eventsPerSession: args.events,
@@ -402,7 +411,10 @@ function main(): number {
       `${r.name.padEnd(58)} p50 ${String(r.p50).padStart(6)}  p95 ${String(r.p95).padStart(6)}  max ${String(r.max).padStart(6)}` +
         (r.overhead === null || r.gate === null
           ? ''
-          : `  +${String(r.overhead)} over bare  gate ${r.ok === null ? 'reported' : r.ok ? 'met' : 'MISSED'}`) +
+          : `  +${String(r.overhead)} over bare  gate ${r.ok === null ? 'reported' : r.ok ? 'met' : 'MISSED'}` +
+            (r.retry === undefined
+              ? ''
+              : `  (first run; second run p95 ${String(r.retry.p95)}, +${String(r.retry.overhead)})`)) +
         `  out ${String(r.stdoutChars)} chars  exit ${r.exits.join(',')}\n`,
     );
   if (!values.keep) cleanUp(dir);

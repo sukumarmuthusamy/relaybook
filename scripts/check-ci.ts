@@ -19,6 +19,7 @@ export const CONDITIONAL = [
   'build',
   'mask-corpus',
   'bench',
+  'hooks-timing',
   'spike-sqlite',
   'spike-sqlite-native',
   'spike-startup',
