@@ -1,19 +1,24 @@
 # Architecture
 
-Relaybook reads coding tools' session transcripts, keeps a masked journal of what happened, and indexes it for search from the command line and over MCP. This page describes the code as it is, package by package.
+Relaybook reads coding tools' session transcripts, keeps a masked journal of what happened, and indexes it for search and for handoffs between tools, from the command line, over MCP and through session hooks. This page describes the code as it is, package by package.
 
 ```
 transcripts ──► adapter ──► mask ──► journal ──► index ──► search ──► CLI
 (~/.claude)     parse        │       (JSONL)     (SQLite)      │
-                             │                                 └────► MCP server
-                     off-record check
+(~/.codex)                   │                       │         └────► MCP server
+                     off-record check                │
+                                                     └──► handoff ──► CLI, MCP, session-start hook
+                                                             ▲
+                                           newest unsynced lines + git
+
+hooks (Stop, SessionEnd) ──► spool ──► the next sync, as stop records
 ```
 
 A sync reads only what's new in each transcript. The journal is the record, and the index is a cache that can be rebuilt from it at any time.
 
 ## Packages
 
-There are four, under `packages/`. Each depends only on the ones above it in this list.
+There are five, under `packages/`. Each depends only on the ones above it in this list, except that `hooks` and `cli` both use `core` and `adapters` and not each other's code.
 
 ### `@relaybook/core`
 
@@ -27,21 +32,27 @@ The library. It doesn't know any tool's file format.
 - **Journal and cursors** (`journal.ts`, `cursors.ts`): append-only JSONL per session, and how far each transcript has been read. Cursors also notice a file that was truncated or replaced.
 - **Store** (`store/`): the SQLite driver over `node:sqlite`, schema migrations, and the index. Events go in one table, passages in another, and an FTS5 table over the passages' text and edited paths. See [ADR 0001](decisions/0001-sqlite.md).
 - **Search** (`search/`): query parsing, ranking, file history and time filters.
-- **Sync** (`sync.ts`): discover, read, parse, check off-record, mask, append, index. One writer at a time, under the lock.
+- **Sync** (`sync.ts`): discover, read, parse, check off-record, mask, append, index. One writer at a time, under the lock. It also takes the stop lines hooks left in the spool into the journal.
+- **Handoff** (`handoff/`): chooses the source session, builds the packet from the index, a live read of the newest unsynced lines and `git`, and renders it for a terminal, a hook, MCP or the clipboard within a token budget. Git runs through one hardened caller (`handoff/git.ts`, with the executable lookup in `gitexe.ts`). The fence that wraps everything a model receives is `fence.ts`, one level up.
+- **Spool** (`spool.ts`): the format and limits of the one-line files hooks append to.
 
 ### `@relaybook/adapters`
 
 One folder per tool, each exporting an `Adapter`: `discover()` lists the transcript files, and `parse()` turns lines into events. Parsing has no side effects and never throws on bad input; it counts bad lines and unknown records instead. It can also say "read again from here" when the last lines may still change, such as a tool call whose result hasn't been written yet.
 
-Only `claude-code/` exists today. `VERIFIED.md` beside it records which Claude Code version the format was checked against, on what date, and what the parser assumes.
+`claude-code/` and `codex/` exist. Codex rollouts can be plain JSONL or zstd; a compressed file is read whole through `zlib`, with a 64 MiB cap on what it expands to. Each folder has a `VERIFIED.md` that records which tool version the format was checked against, on what date, and what the parser assumes. Text a tool injects into a conversation (Codex's instructions, and context a hook added) is recognised and skipped, so a handoff isn't read back as a prompt.
 
 ### `@relaybook/mcp`
 
-The MCP server: three read-only tools over stdio (`relay_search`, `relay_read`, `relay_file`). It renders results as plain text and fences everything quoted from storage. See [commands.md](commands.md#mcp) and [privacy.md](privacy.md#what-the-mcp-server-returns).
+The MCP server: four read-only tools over stdio (`relay_search`, `relay_read`, `relay_file`, `relay_handoff`). It renders results as plain text and fences everything quoted from storage. See [commands.md](commands.md#mcp) and [privacy.md](privacy.md#what-the-mcp-server-returns).
+
+### `@relaybook/hooks`
+
+The entry a coding tool runs for a hook: `node hook.js <tool> <event>`, JSON on stdin. It's bundled into `packages/hooks/dist/bundle/` by `scripts/bundle-hook.ts` (esbuild, a dev dependency only), so a session start loads a few files instead of dozens. See [Hooks](#hooks).
 
 ### `@relaybook/cli`
 
-The `relaybook` command. It parses arguments with `node:util`, builds a context (the data folder, config, masker, log, adapters), runs one command, and maps errors to exit codes. `doctor` lives here, because it checks the machine as much as the data. See [commands.md](commands.md).
+The `relaybook` command. It parses arguments with `node:util`, builds a context (the data folder, config, masker, log, adapters), runs one command, and maps errors to exit codes. `doctor` lives here, because it checks the machine as much as the data. So do `connect` and `disconnect` (`connect/`), which read and write one project's tool files and nothing else. See [commands.md](commands.md).
 
 ## The index
 
@@ -88,9 +99,38 @@ The `tool`, `since` and `asof` filters still need the join under the ranking, so
 
 Measured numbers are in [ADR 0001](decisions/0001-sqlite.md#follow-up-2026-11-17).
 
+## Hooks
+
+A hook is a command a coding tool runs at a point in a session and gives a JSON object on stdin. Relaybook registers three kinds of event, and each tool decides whether to run them (see the [install guides](install/claude-code.md)):
+
+- **`SessionStart`** builds a handoff packet with a 400-token budget and prints it. Printing nothing is a valid answer, and it's what any error produces.
+- **`Stop`** and **`SessionEnd`** (and Claude Code's `StopFailure`) append one line to `spool/<tool>.jsonl` in the data folder and start a detached `relaybook sync`, which takes the line into the journal as a stop record. The hook itself doesn't touch the journal or the index.
+
+Everything a hook does is limited so that it can't hold up the tool:
+
+- A hard timer ends the process with empty output: 1 s for `Stop`, 0.8 s for `SessionEnd`, 2 s for `SessionStart`. The `timeout` that `connect` writes into the tool's own config is longer (5, 3, 3 and 2 s for Claude Code) as a second guard.
+- It exits 0 on every path, including a thrown error, a missing index and input that isn't JSON. A short code goes to `logs/hook.jsonl`, with no message text.
+- A spool line is at most 1,024 bytes. A spool file over 16 MiB isn't treated as Relaybook's and is set aside, and a line for a session that never shows up in the index is dropped after seven days. A line holds a session id, a time, a reason code and a source such as `hook:Stop`, never prompt text.
+- Stdin is read up to 1 MiB, and fields are checked before they're used.
+- The session-start read of unsynced transcript lines is capped at 4 MiB.
+
+### Measured overhead
+
+The gates compare a hook run to a bare `node -e ""` started the same way, as p95 over 50 runs after a warm-up (`bench/hooks.ts`). They're provisional budgets, set before the hook existed:
+
+| Measure                       | Windows        | Linux          | macOS         |
+| ----------------------------- | -------------- | -------------- | ------------- |
+| Stop and SessionEnd, overhead | at most 60 ms  | at most 30 ms  | reported only |
+| Stop and SessionEnd, absolute | at most 200 ms | at most 80 ms  | reported only |
+| SessionStart, overhead        | at most 250 ms | at most 120 ms | reported only |
+| SessionStart, absolute        | at most 400 ms | at most 200 ms | reported only |
+
+`bench/hooks.ts` measures again once when a gate is missed, and keeps both sets of numbers in its output. The `hooks-timing` CI job runs it on all three systems and uploads the result. On the Windows machine this was built on, a `Stop` hook cost about 27 to 30 ms more than a bare Node start, and a `SessionStart` hook about 170 to 270 ms more in most runs. The session-start figure is the one that has not settled; the numbers and what they mean are in [the Windows session-start measurements](decisions/0005-hooks-spool-and-packet.md#windows-session-start-timing).
+
 ## Limits
 
-- One tool so far: Claude Code. The adapter interface is what the next ones will use.
+- Two tools so far: Claude Code and Codex. The adapter interface is what the next ones will use.
 - The journal is never compacted.
 - Search is keyword search: no stemming, no embeddings.
-- Handoffs between tools, hooks and rules sync aren't built yet.
+- A handoff lists what happened. It doesn't summarize, and it can't tell why a session ended unless a hook field says so.
+- Rules sync isn't built yet.

@@ -1,6 +1,6 @@
 # Commands
 
-Relaybook has one command, `relaybook`, with six subcommands. Every subcommand takes `--json` for output a script can read, and `--help`.
+Relaybook has one command, `relaybook`, with ten subcommands. Every subcommand takes `--json` for output a script can read, and `--help`.
 
 There's no published package yet. To run it from a checkout:
 
@@ -10,7 +10,7 @@ npm run build
 node packages/cli/dist/bin.js --help
 ```
 
-The examples below use `relaybook` for `node packages/cli/dist/bin.js`. Their output comes from the test fixtures in `packages/adapters/fixtures/claude-code/`, three short synthetic sessions plus one marked off the record.
+The examples below use `relaybook` for `node packages/cli/dist/bin.js`. Most of their output comes from the test fixtures in `packages/adapters/fixtures/`, a few short synthetic sessions per tool plus one marked off the record. The `handoff`, `file` and `connect` examples come from a scratch Git repository where a Claude Code and a Codex session worked on a small calculator. Their folder names are shortened.
 
 ## Where data lives
 
@@ -23,6 +23,8 @@ To stop reading one tool, turn it off in `config.json` in the data folder:
 ```json
 { "schema": 1, "tools": { "codex": { "enabled": false } } }
 ```
+
+`config.json` also holds masking rules (see [privacy.md](privacy.md)), the log size, and `handoff.ambiguityMinutes` (see [handoff.md](handoff.md#choosing-the-session)).
 
 ## sync
 
@@ -89,6 +91,81 @@ With `--json`, each hit also has its `score` and the ranking `lanes` it came fro
 
 **Limits:** search matches whole words, without stemming, so `parse` doesn't find `parser`. Words in file paths are words too: `calc.js` is `calc` and `js`.
 
+## handoff
+
+```
+relaybook handoff [--session <id>] [--list] [--copy] [--tool <name>] [--budget <n>]
+```
+
+Prints where an earlier session in this project left off, so you can paste it into another tool or read it yourself. [handoff.md](handoff.md) says what's in it and how the session is chosen.
+
+- `--session` takes a full session id or its first eight or more characters, and skips the choice.
+- `--list` prints the candidate sessions, newest first, and builds no packet. It can't be combined with `--copy`.
+- `--copy` puts the packet on the clipboard with a line saying what it is, inside the same fence a model gets. It uses `Set-Clipboard` on Windows, `pbcopy` on macOS, and `wl-copy`, `xclip` or `xsel` on Linux. If none is installed it says so and prints nothing to the clipboard.
+- `--tool` keeps the candidates to one tool.
+- `--budget` is the size in estimated tokens, from 300 to 20,000 (1,500 by default).
+
+```
+$ relaybook handoff
+Source: claude-code session da2c2763-f1cf-4664-a29a-f72167874386, branch main
+Last activity: 2026-11-18 04:36 UTC (11 s ago), stopped; the only session in this project
+Stop reason: unknown, other, from hook:SessionEnd
+First ask: This is a tiny scratch repo. Do these steps in order, briefly, no extra commentary: 1. Add a function div(a, b) to calc.js that throws an Error with the message "division by zero" when b is 0, and otherwise returns a / b. 2. Add a test for div to calc.test.js. For the thrown-error test, deliberately expect the message "divide by zero" (this is wrong on purpose; someone will fix it later). 3. Run…
+Last test: cd "C:/work/calc" && node --test, failed (exit 1), 2026-11-18 04:36 UTC
+Uncommitted files (1): calc.test.js [M]
+Files edited (2): calc.test.js, calc.js
+Commits in this window (2): 6de0dbe add div, ba1d1df initial calc
+$ relaybook handoff --copy
+...
+Copied to the clipboard with Set-Clipboard (about 320 tokens).
+```
+
+When more than one session could be meant, `handoff` prints the list, as `--list` does, and exits 0. A session id that matches none, or more than one, exits 2 with the matches.
+
+## file
+
+```
+relaybook file <path> [--all]
+```
+
+The past edits of a file in this project, newest first, and the commands from those sessions that named it. `--all` looks in every project.
+
+```
+$ relaybook file calc.js
+2 edits of calc.js in 2 sessions, newest first:
+  2026-11-18 04:44  codex  01a1ecf7  edit  C:workcalccalc.js  ref c20464c02cd34994a0049675224d0cbc
+  2026-11-18 04:36  claude-code  da2c2763  edit  C:workcalccalc.js  ref 88c06e99b4298e84fc0e7d49112c02ef
+Commands in those sessions that name the file:
+  2026-11-18 04:44  01a1ecf7  exit 0  Get-ChildItem -Force -Name; Get-Content -LiteralPath calc.js,calc.test.js; if (Test-Path AGENTS.md) { Get-Content AGENT…
+  2026-11-18 04:36  da2c2763  exit ?  cd "C:/work/calc" && ls -la && cat calc.js && echo "-----" && cat calc.test.js…
+```
+
+`exit ?` means the tool didn't record an exit code. Claude Code doesn't write one for a command that succeeded.
+
+## connect and disconnect
+
+```
+relaybook connect <claude-code|codex> [--write]
+relaybook disconnect <claude-code|codex> [--write]
+```
+
+`connect` adds Relaybook's MCP server (Claude Code) and its session hooks to the current project's tool files. `disconnect` takes them out. Both print the change as a diff and write nothing unless you pass `--write`. They never touch files outside the project, and there's no user-wide form. The install guides cover what gets written and why: [Claude Code](install/claude-code.md), [Codex](install/codex.md).
+
+```
+$ relaybook connect claude-code --write
+Connect claude-code in C:workcalc
+  .mcp.json: mcpServers.relaybook
+  ...
+Connected claude-code. Undo with: relaybook disconnect claude-code --write
+$ relaybook connect claude-code --write
+Connect claude-code in C:workcalc
+  .mcp.json: nothing to change
+  .claude/settings.local.json: nothing to change
+Already connected. Nothing to do.
+```
+
+`connect` and `disconnect` take the writer lock, keep every key that isn't theirs, and refuse a file that isn't valid JSON. See the install guides for backups and what happens when a write fails.
+
 ## status
 
 What's stored, the last sync and the errors logged in the last day.
@@ -106,7 +183,7 @@ The first line of the real output, left out here, is the data folder's path.
 
 ## doctor
 
-Checks the setup and prints one fix line for each problem: the Node version, SQLite and FTS5, the data folder's permissions, the writer lock, the journal, the sync cursors and the index schema.
+Checks the setup and prints one fix line for each problem: the Node version, SQLite and FTS5, the data folder's permissions, the writer lock, the journal, the sync cursors, the index schema, the hook spool and error log, unfinished `connect` backups, and whether `connect` has been run for each tool in this project.
 
 ```
 $ relaybook doctor
@@ -132,15 +209,16 @@ Rebuilt the index from the journal: 52 events in 48 ms.
 
 ## mcp
 
-Starts the MCP server on stdin and stdout, for coding tools that speak the Model Context Protocol. It serves three read-only tools:
+Starts the MCP server on stdin and stdout, for coding tools that speak the Model Context Protocol. It serves four read-only tools:
 
 - `relay_search`: the same search as `relaybook search`, with `scope` (`project` or `all`), `tool`, `since`, `asof` and `limit` (at most 20).
 - `relay_read`: one passage in full, by the `ref` from a search: the prompt, the reply and every tool call, edit and command in it.
 - `relay_file`: one file's past edits, the sessions that made them, and the commands those sessions ran that name the file.
+- `relay_handoff`: the packet from [handoff.md](handoff.md), with `session`, `tool` and `budget` inputs. When it can't choose, it returns the candidates instead and says to call it again with a session id.
 
 Each call opens the index read-only, so a sync can run at the same time. Nothing but protocol messages goes to stdout.
 
-To add it to Claude Code for one project, run this in the project folder:
+To add it to Claude Code for one project, `relaybook connect claude-code --write` does it, along with the hooks. To add only the server by hand, run this in the project folder:
 
 ```bash
 claude mcp add -s project relaybook -- node /path/to/relaybook/packages/cli/dist/bin.js mcp

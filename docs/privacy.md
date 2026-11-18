@@ -2,7 +2,7 @@
 
 Relaybook reads your coding tools' session transcripts, so it handles whatever you and the model typed: code, paths, commands and sometimes secrets. This page says what it keeps, where it keeps it, how secrets are masked, and what that doesn't protect against.
 
-Nothing leaves your machine. Relaybook makes no network requests and sends no telemetry. The MCP server answers only the tool that started it, over stdin and stdout.
+Nothing leaves your machine. Relaybook makes no network requests and sends no telemetry. The MCP server answers only the tool that started it, over stdin and stdout. What it does hand to a model is a handoff packet at session start, covered [below](#handoff-packets-hooks-and-the-clipboard).
 
 ## What's stored
 
@@ -15,11 +15,14 @@ Everything lives in one data folder, `RELAYBOOK_HOME` or `~/.relaybook`:
 | `cursors.json`                   | How far each transcript has been read. Transcript paths are stored as hashes.         |
 | `tombstones.jsonl`               | Hashes of sessions kept off the record, so a later sync doesn't bring them back.      |
 | `logs/relaybook.log`             | Event codes and counts, masked. No transcript text.                                   |
+| `logs/hook.jsonl`                | One line per hook failure: the time, the tool, the event and a short code.            |
+| `spool/<tool>.jsonl`             | Stop lines from hooks, waiting for the next sync. Emptied by it.                      |
+| `connect/`                       | What `connect` changed in a project, and a backup of each file it changed.            |
 | `config.json`                    | Your settings, if you made any.                                                       |
 
 The journal keeps these events from each session: its start (working folder, model, branch), your prompts, the model's replies, tool calls, file edits, shell commands and token counts.
 
-**Tool output is never stored.** A tool call is kept as a one-line summary, at most 200 characters, such as `edit src/parser.ts` or `npm test (failed)`. A command keeps its text, at most 2,000 characters, and its exit code when the tool records one. The output a command printed, the contents of a file that was read, and what a web fetch returned are all left out.
+**Tool output is never stored,** from Claude Code or from Codex. A tool call is kept as a one-line summary, at most 200 characters, such as `edit src/parser.ts` or `npm test (failed)`. A command keeps its text, at most 2,000 characters, and its exit code when the tool records one. The output a command printed, the contents of a file that was read, and what a web fetch returned are all left out. From Codex, the system prompt, the project instructions Codex injects, the environment description, context a hook added and its encrypted reasoning are left out too, so a handoff isn't read back into the next one.
 
 On Linux and macOS the folder and its files are created readable by you only (mode 700 and 600). On Windows they inherit the access list of the folder they're in. `relaybook doctor` checks both and says when another account can read the data folder.
 
@@ -44,6 +47,18 @@ Masking works on shapes. A secret with no recognisable shape, typed into a sente
 One known gap: an unquoted value that starts with `[`, as in `password=[x]pw99`, isn't masked. Unquoted values end at `[` so that code like `tokens=[a, b]` isn't taken for a secret. Quoted values, URLs, headers and the uppercase `NAME=value` form are not affected.
 
 If you paste secrets into prompts, treat the data folder as holding secrets. Keep it in your user profile, and don't sync it to shared storage.
+
+## Handoff packets, hooks and the clipboard
+
+A handoff packet is built from the index, from the newest lines of one transcript that haven't been synced yet, and from `git`. It's masked when it's built and again when it's rendered, and everything a model receives sits in the same fence the MCP server uses.
+
+- **Hooks.** The hooks Relaybook registers receive a JSON description of the event from the tool, which can include the last thing the model said. They don't keep any of it. A `Stop` or `SessionEnd` hook writes one line to `spool/<tool>.jsonl`: the session id, the time, a reason code and a source such as `hook:Stop`. The reason detail is kept only if it's one of a fixed list of codes the tools document. A hook that fails logs a time, the tool, the event and a short code to `logs/hook.jsonl`, and no message. A test sends a planted secret through the hook's input and scans the spool and the log for it.
+- **Session start.** The hook prints the packet to the tool, which gives it to the model. Relaybook logs only its size and the id of the session it came from. The text is in the tool's own transcript, not Relaybook's.
+- **The live read.** To include the last few minutes of a session before they're synced, a packet reads the part of one transcript after the sync's position, up to 4 MiB, in memory. It checks it against the off-record rules and masks it. Nothing is written. A session marked off the record never appears in a packet, whether or not it's been synced.
+- **Git.** The file and commit lines come from `git status` and `git log` run in the session's folder, with the optional locks, the file system monitor, pagers and external diff programs turned off, a one-second timeout and a size cap. File names and commit subjects are masked like any other text. A repository whose own config names a program Git would run is refused, and the line says `git not available`.
+- **The clipboard.** `relaybook handoff --copy` puts the masked, fenced packet on the clipboard, which other programs can read. Nothing else puts anything there.
+
+A packet carries your prompts, which can include secrets with no recognisable shape, the same as the journal does. If you hand a packet to a different tool, you're sending that tool the text of your own earlier prompts.
 
 ## Keeping a session off the record
 

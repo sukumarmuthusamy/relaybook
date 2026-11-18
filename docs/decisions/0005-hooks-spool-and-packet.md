@@ -1,0 +1,75 @@
+# 0005. Hooks, the spool and the handoff packet
+
+- Status: provisional
+- Date: 2026-11-17
+
+## Context
+
+Handing a session from one tool to another needs three things the first phase didn't have: a record of how a session ended, a way to build a short note from it quickly enough to run when a new session starts, and a way to put that note in front of the next tool. Claude Code and Codex both run user commands at session events ("hooks") and give them a JSON object on stdin. A hook runs on every session start and every turn, inside the tool, so it can slow the tool down and it can break it.
+
+What the tools send, checked against `claude` 2.1.318 and `codex-cli 0.169.0-alpha.11.1` on Windows 11:
+
+- Both send `Stop` after a turn and `SessionEnd` when the session ends. In every session checked, `SessionEnd` carried the reason `other`.
+- Codex ends a hook's child processes when `SessionEnd` finishes. A process started from `Stop` survives.
+- Claude Code uses the `SessionStart` hook's stdout as context for the model. So does Codex, for a hook given on the command line. Whether Codex runs the same hook from a project file wasn't verified; it needs a review step with no command-line form.
+
+## Decision
+
+**A hook writes one line and starts a sync; it doesn't write the journal.** `Stop`, `StopFailure` and `SessionEnd` append a line to `spool/<tool>.jsonl` (session id, time, reason code, source) and start a detached `relaybook sync`, which takes the line into the journal as a stop record, under the writer lock, with the masking and off-record checks every other event gets. The hook never takes the lock, so it can't wait on a sync that's running. The line is 1,024 bytes at most and holds no text from the session.
+
+**A stop reason is recorded only when a tool's field says so.** `Stop` is `done`, a finished turn, which isn't a reason the session is over. `StopFailure` with `rate_limit` is `limit`, any other `StopFailure` is `error`. `SessionEnd` with `prompt_input_exit` or `logout` is `user`; everything else, `other` included, is `unknown`. A session with no stop record shows `unknown (no stop record)`. Relaybook never infers a limit, an error or a person leaving from silence.
+
+**The packet lists what happened and doesn't advise.** It's built from the index, a live read of the newest unsynced lines of the one transcript (up to 4 MiB, masked, never written), and `git status` and `git log`. It has no summary and no next step, because a model that's told what to do next from a stale record does it. It's masked when built and again when rendered, and it goes to a model only inside the fence MCP results use ([privacy.md](../privacy.md)).
+
+**Relaybook picks a session only when that's safe.** The candidates are the sessions in the current project, newest first. It builds no packet and lists them instead when the second is within 15 minutes of the first, or when more than one may still be active (a record in the last five minutes and no stop record after it). The 15 minutes is `handoff.ambiguityMinutes` in `config.json`. An explicit `--session` skips the check.
+
+**The hook entry is one bundle.** `scripts/bundle-hook.ts` bundles it with esbuild into `packages/hooks/dist/bundle/`, so a session start loads a few files and not the full module graph. esbuild is a development dependency; nothing is added to what a user installs. See [docs/DEPENDENCIES.md](../DEPENDENCIES.md).
+
+**Hooks can't block the tool.** Every path exits 0 and prints nothing on failure. A timer ends the process in 1 s (`Stop`), 0.8 s (`SessionEnd`) or 2 s (`SessionStart`), inside the tool's own `timeout` that `connect` writes (5, 3, 3 and 2 s).
+
+**`connect` writes one project's files and prints first.** It edits `.claude/settings.local.json`, `.mcp.json` and `.codex/hooks.json`, with backups, and doesn't write TOML or a user-level file. See [commands.md](../commands.md).
+
+## Windows session-start timing
+
+The approved gates for a session start, on Windows, are a p95 overhead over bare `node -e ""` of 250 ms and a p95 of 400 ms in all. They're unchanged here, and **on the Windows machine this was built on the gate isn't met reliably.** It isn't declared passed.
+
+How it was measured: `node --conditions=source bench/hooks.ts --paired --runs 50 --blocks 6 --sessions 1000` (Windows 11, Node 24.14.0, one laptop, bundled hook, a store of 1,000 sessions). It times 50 pairs per block, each a bare `node -e ""` and a hook run back to back, and reports the gate's own number (hook p95 minus bare p95, from the block) beside the median of the paired differences. There were 22 blocks in two runs, on two stores: one with 25 sessions in the selected project and one with all 1,000. The second run raised the benchmark's process priority one step (`--priority=-7`, which Node maps to Windows' above-normal class; child processes inherit it).
+
+| Measure                                     | Result over the 22 blocks                   |
+| ------------------------------------------- | ------------------------------------------- |
+| Median of the paired differences, per block | 206.9 to 289 ms; the middle one is 214.4 ms |
+| Gate overhead (hook p95 minus bare p95)     | 212.7 to 784.4 ms; at most 250 in 8 of 22   |
+| Hook p95 on its own                         | 322.3 to 1,130 ms; at most 400 in 11 of 22  |
+| Bare `node -e ""` p95                       | 108 to 345.6 ms                             |
+| Both gates met in the same block            | 8 of 22                                     |
+
+What this shows:
+
+- **The typical cost is stable, and it's under the gate.** The median extra time over bare Node is about 214 ms in nearly every block, 36 ms inside the 250 ms allowance. Nothing in these runs looks like a regression from one run or one store to another.
+- **The p95 isn't stable, and the noise isn't Relaybook's.** Bare Node's own p95 moves between 108 and 346 ms from block to block, with the machine under 10% busy in all but one block. Raising the priority one step changed nothing: 4 of 10 blocks met the overhead gate in that run, 4 of 12 in the other. A p95 over 50 runs is the slowest two or three runs, and on this machine a slow patch hits them regardless of what's being started.
+- **There's no margin for the tail.** A median of 214 ms leaves 36 ms for the gap between the median and the p95, and the gap is usually larger. The 400 ms ceiling is harder: bare Node alone is about 100 ms here, so the hook's median run is about 315 ms.
+- **Where the time goes.** A one-off trace of a single run, which isn't part of this repository, put the largest share in one round of four concurrent `git` processes (the project id, the repository's first commit, `git status` and the recent log). The git calls are already started together and overlap the loading of the bundle. Fewer of them would help by a few tens of milliseconds, not by enough to settle the gate.
+
+Options, none taken. Each needs a decision:
+
+1. **Keep the gate and report that Windows misses it.** The hook still can't block a session, and the extra time is about a fifth of a second at the start of a session.
+2. **Change what's gated.** For example the median of the paired differences, which is stable here at about 214 ms, with the p95 reported and not gated. This changes the approved rule.
+3. **Raise the Windows numbers.** Any figure we pick would be a guess from one machine, which is what the provisional gate was meant to avoid. A GitHub-hosted Windows runner's numbers, from the `hooks-timing` job, would be a second data point.
+4. **Cut the work.** Remember the project id for a working folder, or leave `git status` out of the session-start packet, which would drop the "uncommitted files" line from it. Neither is a small change to behaviour, and the likely saving is on the order of 25 to 35 ms.
+
+The `hooks-timing` CI job records the same measurement on Linux, Windows and macOS on every change.
+
+## Consequences
+
+- Stop records arrive at the next sync, not at the moment of the stop. A packet built before then reads the unsynced transcript, which doesn't hold stop records, so a session that just ended can show `unknown (no stop record)` for a moment.
+- The packet's stop line shows the newest stop record. After a normal ending that's `unknown, other`, even though the last turn finished. This is the price of not guessing.
+- Uncommitted files are read when the packet is built, and the commit window has a minute of slack before the session's first record, so both can show work that isn't the source session's.
+- One more build step: `npm run build` has to bundle the hook, and the path `connect` writes is absolute, so a moved checkout needs `connect` again.
+- The Codex project hooks file is unverified for delivery (see above). MCP and the clipboard work without it.
+
+## Revisit when
+
+- A tool sends a documented stop field that says more than `other` for a session end.
+- A tool lets a hook finish a detached sync from `SessionEnd`.
+- The session-start gate is settled, one way or another (see the timing section).
+- Codex gives a command-line way to review a hook, or the desktop app is tested.
