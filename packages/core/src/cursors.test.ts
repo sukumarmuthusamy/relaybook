@@ -11,6 +11,7 @@ import {
   mayHaveChanged,
   readNewLines,
   readNewLinesZstd,
+  readRecentLines,
   saveCursors,
   type Cursor,
   type Line,
@@ -237,5 +238,44 @@ describe('cursor file', () => {
     const store = path.join(dir, 'cursors.json');
     writeFileSync(store, '{broken');
     expect(loadCursors(store)).toEqual({});
+  });
+});
+
+describe('readRecentLines', () => {
+  const texts = (lines: Line[]): string[] => lines.map((l) => l.text);
+
+  it('reads what is new since the cursor, without moving it', () => {
+    writeFileSync(file, 'a\nb\n');
+    const first = readNewLines(file, undefined);
+    appendFileSync(file, 'c\nd\npartial');
+    const r = readRecentLines(file, first.cursor, 1_000);
+    expect(r.partial).toBe(false);
+    expect(texts(r.lines)).toEqual(['c', 'd']);
+    expect(r.lines[0]?.offset).toBe(4);
+    // Nothing was saved: the same cursor gives the same lines again.
+    expect(texts(readRecentLines(file, first.cursor, 1_000).lines)).toEqual(['c', 'd']);
+  });
+
+  it('reads the whole file when there is no cursor, or the file was replaced', () => {
+    writeFileSync(file, 'one\ntwo\n');
+    const first = readNewLines(file, undefined);
+    expect(texts(readRecentLines(file, undefined, 1_000).lines)).toEqual(['one', 'two']);
+    writeFileSync(file, 'xxx\nyyy\nzzz\n');
+    expect(texts(readRecentLines(file, first.cursor, 1_000).lines)).toEqual(['xxx', 'yyy', 'zzz']);
+  });
+
+  it('takes only the newest lines over the cap, from a line start, and says so', () => {
+    const lines = Array.from({ length: 50 }, (_, i) => `line-${String(i).padStart(3, '0')}`);
+    writeFileSync(file, `${lines.join('\n')}\n`);
+    const r = readRecentLines(file, undefined, 40);
+    expect(r.partial).toBe(true);
+    expect(texts(r.lines).every((t) => /^line-\d{3}$/.test(t))).toBe(true);
+    expect(texts(r.lines).at(-1)).toBe('line-049');
+    expect(r.lines.length).toBeGreaterThan(0);
+    expect(r.lines.length).toBeLessThanOrEqual(5);
+    const offsets = r.lines.map((l) => l.offset);
+    expect(readFileSync(file).subarray(offsets[0]).toString().startsWith('line-')).toBe(true);
+    // A cap smaller than one line gives nothing, and still says partial.
+    expect(readRecentLines(file, undefined, 3)).toEqual({ lines: [], partial: true });
   });
 });

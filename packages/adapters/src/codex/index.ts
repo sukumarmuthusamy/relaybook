@@ -1,8 +1,8 @@
 import type { Adapter } from '@relaybook/core';
-import { codexRoot, discoverRollouts } from './discover.ts';
+import { codexRoot, discoverRollouts, findRollout } from './discover.ts';
 import { parseRollout } from './parse.ts';
 
-export { codexRoot, discoverRollouts } from './discover.ts';
+export { codexRoot, discoverRollouts, findRollout } from './discover.ts';
 export {
   MAX_TEXT as CODEX_MAX_TEXT,
   parseRollout,
@@ -20,6 +20,7 @@ export function codexAdapter(root: string = codexRoot()): Adapter {
   return {
     tool: 'codex',
     discover: () => discoverRollouts(root),
+    sessionFile: (session) => findRollout(root, session),
     parse: parseRollout,
   };
 }

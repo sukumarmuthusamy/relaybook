@@ -5,7 +5,7 @@
 import type { SourceFile } from '@relaybook/core';
 import { errorCode } from '@relaybook/core';
 import type { Dirent } from 'node:fs';
-import { readdirSync } from 'node:fs';
+import { readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -60,4 +60,23 @@ export function discoverTranscripts(root: string): SourceFile[] {
     }
   }
   return out;
+}
+
+/**
+ * The transcript of one top-level session, without listing every file: one look per
+ * project folder. Null when no folder has it, or for a subagent's id.
+ */
+export function findTranscript(root: string, session: string): SourceFile | null {
+  if (!SESSION.test(`${session}.jsonl`)) return null;
+  const projects = path.join(root, 'projects');
+  for (const p of entries(projects)) {
+    if (!p.isDirectory()) continue;
+    const file = path.join(projects, p.name, `${session}.jsonl`);
+    try {
+      if (statSync(file).isFile()) return { path: file, session, parent: null };
+    } catch {
+      // Not in this folder.
+    }
+  }
+  return null;
 }

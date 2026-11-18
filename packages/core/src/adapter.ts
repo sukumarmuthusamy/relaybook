@@ -56,6 +56,11 @@ export interface Adapter {
   readonly tool: Tool;
   /** The transcript files, sorted. A missing source folder gives an empty list. */
   discover(): SourceFile[];
+  /**
+   * The source file of one top-level session, found without listing them all, for a
+   * look at what a sync hasn't read yet. Null when it isn't there.
+   */
+  sessionFile?(session: string): SourceFile | null;
   /** Must not throw: bad input is counted, not raised. */
   parse(lines: readonly Line[], context: ParseContext): ParseResult;
 }

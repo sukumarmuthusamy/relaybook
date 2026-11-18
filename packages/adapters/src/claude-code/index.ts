@@ -1,8 +1,8 @@
 import type { Adapter } from '@relaybook/core';
-import { claudeRoot, discoverTranscripts } from './discover.ts';
+import { claudeRoot, discoverTranscripts, findTranscript } from './discover.ts';
 import { parseLines } from './parse.ts';
 
-export { claudeRoot, discoverTranscripts, subagentSession } from './discover.ts';
+export { claudeRoot, discoverTranscripts, findTranscript, subagentSession } from './discover.ts';
 export { HOLD_MS, MAX_TEXT, parseLines, SKIPPED_TYPES } from './parse.ts';
 export { exitCodeOf, isTestCommand, summarize, TEST_COMMANDS } from './summary.ts';
 
@@ -13,6 +13,7 @@ export function claudeCodeAdapter(root: string = claudeRoot()): Adapter {
   return {
     tool: 'claude-code',
     discover: () => discoverTranscripts(root),
+    sessionFile: (session) => findTranscript(root, session),
     parse: parseLines,
   };
 }

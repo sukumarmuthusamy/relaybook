@@ -362,3 +362,16 @@ describe('discovery', () => {
     expect(claudeCodeAdapter(FIXTURE_ROOT).discover()).toEqual(files);
   });
 });
+
+describe('finding one session', () => {
+  it('finds a top-level transcript by id, and nothing for a subagent or an odd id', () => {
+    const adapter = claudeCodeAdapter(FIXTURE_ROOT);
+    const all = discoverTranscripts(FIXTURE_ROOT);
+    const main = all.find((f) => f.session === MAIN);
+    expect(adapter.sessionFile?.(MAIN)).toEqual(main);
+    expect(adapter.sessionFile?.(`${MAIN}.agent-${AGENT}`)).toBeNull();
+    expect(adapter.sessionFile?.('../../etc/passwd')).toBeNull();
+    expect(adapter.sessionFile?.('f'.repeat(36))).toBeNull();
+    expect(claudeCodeAdapter(path.join(FIXTURE_ROOT, 'missing')).sessionFile?.(MAIN)).toBeNull();
+  });
+});

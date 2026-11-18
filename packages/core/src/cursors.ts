@@ -91,6 +91,52 @@ export function readNewLines(file: string, prev: Cursor | undefined): ReadResult
   }
 }
 
+export interface RecentLines {
+  lines: Line[];
+  /** True when more than `maxBytes` were new, so only the newest of them were read. */
+  partial: boolean;
+}
+
+/**
+ * The complete lines added since `prev`, for a look at a file without moving its cursor.
+ * When more than `maxBytes` are new, only the newest are read: the read starts at the
+ * first line that begins inside the last `maxBytes`. A file that was truncated or replaced
+ * is read from the start, under the same cap.
+ */
+export function readRecentLines(
+  file: string,
+  prev: Cursor | undefined,
+  maxBytes: number,
+): RecentLines {
+  const fd = retryBusy(() => openSync(file, 'r'));
+  try {
+    const size = fstatSync(fd).size;
+    let start = 0;
+    if (prev !== undefined) {
+      const head = readRange(fd, 0, Math.min(prev.headLen, size));
+      if (size >= prev.offset && head.length === prev.headLen && hash(head) === prev.headHash)
+        start = prev.offset;
+    }
+    if (size - start <= maxBytes) {
+      return {
+        lines: completeLines(readRange(fd, start, size - start), start).lines,
+        partial: false,
+      };
+    }
+    // Start one byte early, so a line that begins exactly at the cut is kept whole.
+    const from = size - maxBytes - 1;
+    const chunk = readRange(fd, from, size - from);
+    const first = chunk.indexOf(0x0a);
+    if (first === -1) return { lines: [], partial: true };
+    return {
+      lines: completeLines(chunk.subarray(first + 1), from + first + 1).lines,
+      partial: true,
+    };
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** The complete lines of `chunk`, which starts at byte `start` of its file. */
 function completeLines(chunk: Buffer, start: number): { lines: Line[]; offset: number } {
   const lastNewline = chunk.lastIndexOf(0x0a);

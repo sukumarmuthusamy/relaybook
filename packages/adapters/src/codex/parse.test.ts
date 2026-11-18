@@ -6,6 +6,7 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { codexRoot, discoverRollouts } from './discover.ts';
+import { codexAdapter } from './index.ts';
 import { parseRollout } from './parse.ts';
 
 const SESSION = '01a1eba8-85b2-74f0-a092-e82da06635f5';
@@ -301,5 +302,46 @@ describe('discoverRollouts', () => {
   it('uses CODEX_HOME, or ~/.codex', () => {
     expect(codexRoot({ CODEX_HOME: 'X' }, 'H')).toBe('X');
     expect(codexRoot({}, homedir())).toBe(path.join(homedir(), '.codex'));
+  });
+});
+
+describe('findRollout', () => {
+  it('goes to the day folders of the id, prefers the plain file, and falls back to a listing', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'rb-codex-'));
+    try {
+      // The id is a UUIDv7: its first 48 bits are the start time in ms.
+      const ms = Number.parseInt(SESSION.replace(/-/g, '').slice(0, 12), 16);
+      const t = new Date(ms);
+      const dayOf = (d: Date): string =>
+        path.join(
+          root,
+          'sessions',
+          String(d.getUTCFullYear()),
+          String(d.getUTCMonth() + 1).padStart(2, '0'),
+          String(d.getUTCDate()).padStart(2, '0'),
+        );
+      const name = `rollout-2026-11-17T10-00-00-${SESSION}.jsonl`;
+      mkdirSync(dayOf(t), { recursive: true });
+      writeFileSync(path.join(dayOf(t), `${name}.zst`), '');
+      expect(codexAdapter(root).sessionFile?.(SESSION)).toMatchObject({
+        session: SESSION,
+        encoding: 'zstd',
+      });
+      writeFileSync(path.join(dayOf(t), name), '');
+      const plain = codexAdapter(root).sessionFile?.(SESSION);
+      expect(plain?.path).toBe(path.join(dayOf(t), name));
+      expect(plain?.encoding).toBeUndefined();
+      expect(codexAdapter(root).sessionFile?.('01a1ebaa-6927-79a3-a736-d74fa464491e')).toBeNull();
+      // A folder far from the id's day is found by the full listing.
+      rmSync(path.join(root, 'sessions'), { recursive: true });
+      const far = path.join(root, 'sessions', '2020', '01', '01');
+      mkdirSync(far, { recursive: true });
+      writeFileSync(path.join(far, name), '');
+      expect(codexAdapter(root).sessionFile?.(SESSION)?.path).toBe(path.join(far, name));
+      // An id that isn't a UUIDv7 can't name a folder, and a listing finds nothing for it.
+      expect(codexAdapter(root).sessionFile?.('not-an-id')).toBeNull();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
