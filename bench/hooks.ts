@@ -269,7 +269,13 @@ function judge(t: Timing, bare: Timing, gate: 'fast' | 'start' | null): Row {
   return { ...t, gate, overhead, ok };
 }
 
-function run(args: { runs: number; sessions: number; events: number; dir: string }): Row[] {
+function run(args: {
+  runs: number;
+  sessions: number;
+  events: number;
+  dir: string;
+  startOnly: boolean;
+}): Row[] {
   const rows: Row[] = [];
   const say = (m: string): void => {
     process.stderr.write(`${m}\n`);
@@ -277,44 +283,46 @@ function run(args: { runs: number; sessions: number; events: number; dir: string
   const bare = time('bare node', args.runs, ['-e', ''], envFor(path.join(args.dir, 'bare')), '');
   rows.push(judge(bare, bare, null));
 
-  // Stops: against a home with no index, since a stop never opens one.
-  say('stops...');
-  const stopRoot = path.join(args.dir, 'stop');
-  const stopHome = path.join(stopRoot, 'home');
-  mkdirSync(stopHome, { recursive: true });
-  const stopEnv = (extra: NodeJS.ProcessEnv): NodeJS.ProcessEnv => envFor(stopRoot, extra);
-  const cwd = args.dir;
-  const stop = time(
-    'stop (spool one line)',
-    args.runs,
-    [HOOK, 'claude-code', 'Stop'],
-    stopEnv({ RELAYBOOK_HOOK_SYNC: '0' }),
-    call('Stop', cwd),
-  );
-  rows.push(judge(stop, bare, 'fast'));
-  const end = time(
-    'session end (spool one line)',
-    args.runs,
-    [HOOK, 'codex', 'SessionEnd'],
-    stopEnv({ RELAYBOOK_HOOK_SYNC: '0' }),
-    call('SessionEnd', cwd, { reason: 'other' }),
-  );
-  rows.push(judge(end, bare, 'fast'));
-  // With the background sync: the claim marker is cleared before each run, so each one starts a sync.
-  const withSync = time(
-    'stop + start the background sync',
-    args.runs,
-    [HOOK, 'claude-code', 'Stop'],
-    stopEnv({}),
-    call('Stop', cwd),
-    () => {
-      rmSync(path.join(stopHome, 'spool', '.sync'), { force: true });
-    },
-  );
-  rows.push(judge(withSync, bare, 'fast'));
-  // Let the syncs it started finish before the machine is used for the next measurement.
-  spawnSync(process.execPath, ['-e', 'setTimeout(()=>{},3000)']);
-  cleanUp(stopRoot);
+  if (!args.startOnly) {
+    // Stops: against a home with no index, since a stop never opens one.
+    say('stops...');
+    const stopRoot = path.join(args.dir, 'stop');
+    const stopHome = path.join(stopRoot, 'home');
+    mkdirSync(stopHome, { recursive: true });
+    const stopEnv = (extra: NodeJS.ProcessEnv): NodeJS.ProcessEnv => envFor(stopRoot, extra);
+    const cwd = args.dir;
+    const stop = time(
+      'stop (spool one line)',
+      args.runs,
+      [HOOK, 'claude-code', 'Stop'],
+      stopEnv({ RELAYBOOK_HOOK_SYNC: '0' }),
+      call('Stop', cwd),
+    );
+    rows.push(judge(stop, bare, 'fast'));
+    const end = time(
+      'session end (spool one line)',
+      args.runs,
+      [HOOK, 'codex', 'SessionEnd'],
+      stopEnv({ RELAYBOOK_HOOK_SYNC: '0' }),
+      call('SessionEnd', cwd, { reason: 'other' }),
+    );
+    rows.push(judge(end, bare, 'fast'));
+    // With the background sync: the claim marker is cleared before each run, so each one starts a sync.
+    const withSync = time(
+      'stop + start the background sync',
+      args.runs,
+      [HOOK, 'claude-code', 'Stop'],
+      stopEnv({}),
+      call('Stop', cwd),
+      () => {
+        rmSync(path.join(stopHome, 'spool', '.sync'), { force: true });
+      },
+    );
+    rows.push(judge(withSync, bare, 'fast'));
+    // Let the syncs it started finish before the machine is used for the next measurement.
+    spawnSync(process.execPath, ['-e', 'setTimeout(()=>{},3000)']);
+    cleanUp(stopRoot);
+  }
 
   for (const [label, projectSessions] of [
     [`session start, ${String(args.sessions)} sessions, 25 in the project`, 25],
@@ -348,6 +356,7 @@ function main(): number {
       out: { type: 'string' },
       dir: { type: 'string' },
       keep: { type: 'boolean', default: false },
+      'start-only': { type: 'boolean', default: false },
     },
   });
   if (!existsSync(HOOK)) throw new Error('Build first: npm run build');
@@ -361,6 +370,7 @@ function main(): number {
     sessions: Number(values.sessions),
     events: Number(values.events),
     dir,
+    startOnly: values['start-only'],
   };
   let rows = run(args);
   if (rows.some((r) => r.ok === false)) {

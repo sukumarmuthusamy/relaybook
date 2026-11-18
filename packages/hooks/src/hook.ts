@@ -44,9 +44,12 @@ async function backgroundSync(): Promise<void> {
   process.removeAllListeners('warning');
   try {
     const { loadRuntime } = await import('./runtime.ts');
-    const { sync } = await import('@relaybook/core');
-    const rt = await loadRuntime(process.env);
-    sync({
+    const [core, adapters] = await Promise.all([
+      import('@relaybook/core'),
+      import('@relaybook/adapters'),
+    ]);
+    const rt = loadRuntime(process.env, core, adapters);
+    core.sync({
       home: rt.home,
       adapters: rt.adapters,
       masker: rt.masker,
