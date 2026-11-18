@@ -23,7 +23,7 @@ import {
   planDisconnect,
 } from './engine.ts';
 import type { ConnectTool, EntryPaths } from './entries.ts';
-import { ourHookEvent } from './entries.ts';
+import { codexCommand, ourHookEvent } from './entries.ts';
 import type { ConnectFs } from './fs.ts';
 import { realFs } from './fs.ts';
 import type { JsonObject } from './jsonfile.ts';
@@ -156,7 +156,7 @@ describe('connect on a project with no config files', () => {
     expect(Object.keys(h)).toEqual(['SessionStart', 'Stop', 'SessionEnd']);
     expect(h['Stop']?.[0]?.hooks[0]).toEqual({
       type: 'command',
-      command: `node "${PATHS.hook}" codex Stop`,
+      command: codexCommand(PATHS.hook, 'Stop'),
       timeout: 3,
     });
     expect(existsSync(MCP())).toBe(false);

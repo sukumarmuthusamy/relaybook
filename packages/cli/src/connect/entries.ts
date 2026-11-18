@@ -63,17 +63,63 @@ export function ourHookEvent(tool: ConnectTool, v: unknown): string | null {
       ? event
       : null;
   }
-  const cmd = v['command'];
-  if (typeof cmd !== 'string') return null;
-  const m = /^node "([^"]+)" codex ([A-Za-z]+)$/.exec(cmd);
-  const file = m?.[1];
-  const event = m?.[2];
-  return file !== undefined &&
-    event !== undefined &&
-    /^hook\.(js|ts)$/.test(base(file)) &&
-    EVENTS[tool].includes(event)
-    ? event
+  const parsed = parseCodexCommand(v['command']);
+  return parsed !== null &&
+    /^hook\.(js|ts)$/.test(base(parsed.file)) &&
+    EVENTS[tool].includes(parsed.event)
+    ? parsed.event
     : null;
+}
+
+// -- Codex's command string ---------------------------------------------------------
+//
+// Codex runs a hook's `command` through a shell, so the path in it has to survive that
+// shell. Adding double quotes isn't enough: inside them a POSIX shell still expands `$()`,
+// backticks and `$VAR`, cmd.exe still expands `%VAR%`, and PowerShell still expands `$` and
+// backticks. So it's done per platform:
+// - POSIX: the path goes in single quotes, where nothing is special but the quote itself,
+//   written as '\''. Any path can be carried this way.
+// - Windows: which shell runs it isn't known, and cmd.exe and PowerShell quote differently,
+//   so the path goes in double quotes and a path with a character either shell would act
+//   on inside them (% ! $ ` ") is refused. Everything else (spaces, & ^ ( ) ; ' [ ]) is
+//   literal in both.
+// A control character (a line break, NUL, ...) is refused on every platform.
+
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f]/;
+const WINDOWS_ACTIVE = /["%!$`]/;
+
+/** The shell command that runs the hook entry for `event`, or a ConnectError. */
+export function codexCommand(
+  hook: string,
+  event: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  if (CONTROL.test(hook))
+    throw new ConnectError(
+      'The hook path contains a control character, such as a line break.',
+      'Install Relaybook in a folder whose path has only ordinary characters.',
+    );
+  if (platform === 'win32') {
+    if (WINDOWS_ACTIVE.test(hook))
+      throw new ConnectError(
+        'The hook path contains one of the characters " % ! $ `, which a Windows shell would act on.',
+        'Install Relaybook in a folder whose path has none of them, then run the command again.',
+      );
+    return `node "${hook}" codex ${event}`;
+  }
+  return `node '${hook.replaceAll("'", `'\\''`)}' codex ${event}`;
+}
+
+/** The hook path and event in a command that `codexCommand` wrote (either quoting). */
+export function parseCodexCommand(cmd: unknown): { file: string; event: string } | null {
+  if (typeof cmd !== 'string') return null;
+  const win = /^node "([^"]+)" codex ([A-Za-z]+)$/.exec(cmd);
+  if (win?.[1] !== undefined && win[2] !== undefined) return { file: win[1], event: win[2] };
+  const posix = /^node '((?:[^']|'\\'')+)' codex ([A-Za-z]+)$/.exec(cmd);
+  if (posix?.[1] !== undefined && posix[2] !== undefined)
+    return { file: posix[1].replaceAll("'\\''", "'"), event: posix[2] };
+  return null;
 }
 
 // -- what to write ------------------------------------------------------------------
@@ -86,12 +132,7 @@ export function hookEntry(tool: ConnectTool, event: string, p: EntryPaths): Json
   const timeout = p.timeout[event] ?? 5;
   if (tool === 'claude-code')
     return { type: 'command', command: 'node', args: [p.hook, tool, event], timeout };
-  if (p.hook.includes('"'))
-    throw new ConnectError(
-      'The hook path contains a quote, which Codex hooks can not carry.',
-      'Install Relaybook in a folder whose path has no quote character.',
-    );
-  return { type: 'command', command: `node "${p.hook}" codex ${event}`, timeout };
+  return { type: 'command', command: codexCommand(p.hook, event), timeout };
 }
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
@@ -273,6 +314,7 @@ export const FILES: Record<ConnectTool, readonly { rel: string; kind: FileKind }
 
 /** What to add to Codex's project `config.toml` by hand: Relaybook has no TOML writer. */
 export function codexMcpSnippet(p: EntryPaths): string[] | null {
-  if (p.cli.includes("'")) return null;
+  // A TOML literal string has no escapes, so a quote or a control character can't be carried.
+  if (p.cli.includes("'") || CONTROL.test(p.cli)) return null;
   return [`[mcp_servers.${SERVER_NAME}]`, `command = 'node'`, `args = ['${p.cli}', 'mcp']`];
 }

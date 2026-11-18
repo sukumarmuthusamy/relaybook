@@ -6,7 +6,14 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { Check } from '../doctor.ts';
 import type { ConnectTool, FileKind } from './entries.ts';
-import { EVENTS, FILES, isOurServer, ourHookEvent, SERVER_NAME } from './entries.ts';
+import {
+  EVENTS,
+  FILES,
+  isOurServer,
+  ourHookEvent,
+  parseCodexCommand,
+  SERVER_NAME,
+} from './entries.ts';
 import { isObject, parseJsonFile } from './jsonfile.ts';
 
 interface Found {
@@ -78,8 +85,7 @@ function hookPathOf(tool: ConnectTool, h: unknown): string | null {
     const a = h['args'];
     return Array.isArray(a) && typeof a[0] === 'string' ? a[0] : null;
   }
-  const m = /^node "([^"]+)"/.exec(typeof h['command'] === 'string' ? h['command'] : '');
-  return m?.[1] ?? null;
+  return parseCodexCommand(h['command'])?.file ?? null;
 }
 
 /** One check for one tool in one project. */
