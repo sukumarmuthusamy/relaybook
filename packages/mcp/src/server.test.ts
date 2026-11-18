@@ -1,7 +1,18 @@
 import type { JSONRPCMessage } from '@modelcontextprotocol/server';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
-import type { Home, RelayEvent } from '@relaybook/core';
-import { CLOSE, eventId, homeAt, Logger, Masker, NOTICE, OPEN, Store } from '@relaybook/core';
+import type { Adapter, Home, RelayEvent } from '@relaybook/core';
+import {
+  canonicalPath,
+  CLOSE,
+  eventId,
+  homeAt,
+  Logger,
+  Masker,
+  NOTICE,
+  OPEN,
+  ProjectResolver,
+  Store,
+} from '@relaybook/core';
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -133,7 +144,7 @@ async function call(c: Client, name: string, args: Record<string, unknown>): Pro
 const textOf = (r: ToolResult): string => r.content[0]?.text ?? '';
 
 describe('MCP server, in process', () => {
-  it('lists three read-only tools with short descriptions', async () => {
+  it('lists four read-only tools with short descriptions', async () => {
     const c = await connect();
     const r = await c.request('tools/list');
     const tools = (
@@ -141,7 +152,12 @@ describe('MCP server, in process', () => {
         tools: { name: string; description: string; annotations: Record<string, unknown> }[];
       }
     ).tools;
-    expect(tools.map((t) => t.name)).toEqual(['relay_search', 'relay_read', 'relay_file']);
+    expect(tools.map((t) => t.name)).toEqual([
+      'relay_search',
+      'relay_read',
+      'relay_file',
+      'relay_handoff',
+    ]);
     for (const t of tools) {
       expect(t.annotations['readOnlyHint']).toBe(true);
       expect(t.description.length).toBeLessThan(300);
@@ -290,7 +306,13 @@ describe('relaybook mcp, as a child process', () => {
       method: 'tools/call',
       params: { name: 'relay_file', arguments: { path: 'parser.ts', scope: 'all' } },
     });
-    await replies(5);
+    send({
+      jsonrpc: '2.0',
+      id: 6,
+      method: 'tools/call',
+      params: { name: 'relay_handoff', arguments: {} },
+    });
+    await replies(6);
     const exited = new Promise<number | null>((resolve) => child.on('exit', resolve));
     child.stdin.end();
     expect(await exited).toBe(0);
@@ -299,12 +321,151 @@ describe('relaybook mcp, as a child process', () => {
       .filter((l) => l !== '')
       .map((l) => JSON.parse(l) as Record<string, unknown>);
     expect(messages.every((m) => m['jsonrpc'] === '2.0')).toBe(true);
-    expect(messages.map((m) => m['id'])).toEqual([1, 2, 3, 4, 5]);
+    expect(messages.map((m) => m['id'])).toEqual([1, 2, 3, 4, 5, 6]);
     for (const m of messages.slice(2)) {
       const r = m['result'] as ToolResult;
       expect(r.isError, JSON.stringify(m)).not.toBe(true);
     }
     expect(err).toBe('');
+  });
+});
+
+describe('relay_handoff', () => {
+  let h: Home;
+  let work: string;
+  const NOW = T0 + 86_400_000;
+  beforeAll(() => {
+    work = path.join(root, 'work-handoff');
+    mkdirSync(work, { recursive: true });
+    h = homeAt(path.join(root, 'handoff-home'));
+    mkdirSync(h.logs, { recursive: true });
+    const project = masker.mask(canonicalPath(work));
+    const store = Store.open(h.index);
+    store.indexEvents([
+      // Older and idle, with an ask that tries to close the fence.
+      ...events('hand-old-0001', project, [[INJECTION, 'ok']], T0),
+      // Active a minute and a half before "now": probably the session that is asking.
+      ...events(
+        'hand-new-0002',
+        project,
+        [['the session that is asking', 'working']],
+        NOW - 90_000,
+      ),
+    ]);
+    store.close();
+  });
+
+  // An adapter with no transcripts: the tool counts as enabled, and there's nothing to read live.
+  const stub: Adapter = {
+    tool: 'claude-code',
+    discover: () => [],
+    parse: () => ({ events: [], holdFrom: null, bad: 0, skipped: 0, unknown: 0 }),
+  };
+
+  async function open(): Promise<Client> {
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    const server = createServer({
+      home: h,
+      masker,
+      log,
+      project: () => null,
+      now: () => NOW,
+      handoff: { adapters: () => [stub], cwd: work, projects: new ProjectResolver(() => null) },
+    });
+    await server.connect(serverSide);
+    let id = 0;
+    const waiting = new Map<number, (m: Record<string, unknown>) => void>();
+    clientSide.onmessage = (m: JSONRPCMessage) => {
+      const msg = m as Record<string, unknown>;
+      if (typeof msg['id'] === 'number') waiting.get(msg['id'])?.(msg);
+    };
+    await clientSide.start();
+    const request = async (method: string, params: Record<string, unknown> = {}) => {
+      const n = ++id;
+      const reply = new Promise<Record<string, unknown>>((resolve) => waiting.set(n, resolve));
+      await clientSide.send({ jsonrpc: '2.0', id: n, method, params });
+      return reply;
+    };
+    await request('initialize', {
+      protocolVersion: '2025-11-25',
+      capabilities: {},
+      clientInfo: { name: 'test', version: '0' },
+    });
+    await clientSide.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    return { request, close: () => server.close() };
+  }
+
+  it('leaves the active session out, names the source, and fences the past asks', async () => {
+    const c = await open();
+    const t = textOf(await call(c, 'relay_handoff', {}));
+    expect(t.split('\n')[0]).toBe('Handoff from an earlier session in this project.');
+    expect(t).toContain('Source: claude-code session hand-old-0001');
+    expect(t).toContain('1 session(s) active in the last few minutes were left out');
+    const lines = t.split('\n');
+    expect(lines.filter((l) => l.startsWith(OPEN))).toHaveLength(1);
+    expect(lines.filter((l) => l.startsWith(CLOSE))).toHaveLength(1);
+    expect(t).toContain(NOTICE);
+    await c.close();
+  });
+
+  it('takes an explicit session, even an active one, and refuses an unknown or short one', async () => {
+    const c = await open();
+    const t = textOf(await call(c, 'relay_handoff', { session: 'hand-new' }));
+    expect(t).toContain('Source: claude-code session hand-new-0002');
+    expect(t).toContain('chosen with --session');
+    const unknown = await call(c, 'relay_handoff', { session: 'nothing-like-it' });
+    expect(unknown.isError).toBe(true);
+    expect(textOf(unknown)).toContain('No session nothing-like-it is on record.');
+    const short = await call(c, 'relay_handoff', { session: 'hand' });
+    expect(short.isError).toBe(true);
+    expect(textOf(short)).toContain('at least 8 characters');
+    const shared = await call(c, 'relay_handoff', { session: 'hand-' });
+    expect(shared.isError).toBe(true);
+    await c.close();
+  });
+
+  it('filters by tool, takes a budget, and refuses bad input', async () => {
+    const c = await open();
+    const t = textOf(await call(c, 'relay_handoff', { tool: 'claude-code', budget: 400 }));
+    expect(t).toContain('Source: claude-code session hand-old-0001');
+    const none = textOf(await call(c, 'relay_handoff', { tool: 'codex' }));
+    expect(none).toContain('There is no earlier session to hand off from.');
+    expect((await call(c, 'relay_handoff', { budget: 10 })).isError).toBe(true);
+    expect((await call(c, 'relay_handoff', { session: '../../x' })).isError).toBe(true);
+    await c.close();
+  });
+
+  it('says so when the server was started without handoff', async () => {
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    const server = createServer({ home: h, masker, log, project: () => null });
+    await server.connect(serverSide);
+    await clientSide.start();
+    let reply: Record<string, unknown> = {};
+    clientSide.onmessage = (m: JSONRPCMessage) => {
+      reply = m;
+    };
+    await clientSide.send({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: {
+        protocolVersion: '2025-11-25',
+        capabilities: {},
+        clientInfo: { name: 't', version: '0' },
+      },
+    });
+    await clientSide.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    await clientSide.send({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'relay_handoff', arguments: {} },
+    });
+    while (reply['id'] !== 2) await new Promise((r) => setTimeout(r, 10));
+    const r = reply['result'] as ToolResult;
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toContain('not set up');
+    await server.close();
   });
 });
 

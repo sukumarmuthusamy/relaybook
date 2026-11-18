@@ -1,4 +1,4 @@
-// The Relaybook MCP server: relay_search, relay_read and relay_file over stdio.
+// The Relaybook MCP server: relay_search, relay_read, relay_file and relay_handoff over stdio.
 //
 // The server only reads. It opens the index read-only for each call, so a sync or a
 // rebuild can run at the same time. Nothing is written to stdout except protocol
@@ -8,11 +8,14 @@ import type { CallToolResult } from '@modelcontextprotocol/server';
 import { McpServer } from '@modelcontextprotocol/server';
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import type { Readable, Writable } from 'node:stream';
-import type { Home, Logger, Masker } from '@relaybook/core';
+import type { Adapter, Home, Logger, Masker, ProjectResolver } from '@relaybook/core';
 import {
   fence,
   fileHistory,
+  HandoffError,
+  MIN_BUDGET,
   parseTime,
+  produceHandoff,
   readPassage,
   search,
   Store,
@@ -30,6 +33,8 @@ export interface McpOptions {
   log: Logger;
   /** The current project as the index stores it (masked), or null without one. */
   project: () => string | null;
+  /** What relay_handoff needs beyond the index: the live read, the folder and the projects. */
+  handoff?: { adapters: () => Adapter[]; cwd: string; projects: ProjectResolver };
   now?: () => number;
 }
 
@@ -80,6 +85,30 @@ const READ_INPUT = z.object({
 const FILE_INPUT = z.object({
   path: z.string().min(1).max(1_000).describe('A full path, or the end of one such as src/app.ts.'),
   scope,
+});
+
+/** The most estimated tokens a handoff returns over MCP. */
+export const MCP_HANDOFF_BUDGET = 8_000;
+
+const HANDOFF_INPUT = z.object({
+  session: z
+    .string()
+    .regex(/^[A-Za-z0-9._-]{1,200}$/)
+    .optional()
+    .describe(
+      'Hand off from this session: a full id, or the start of one (8 or more characters). ' +
+        'Leave it out to take the newest session that is not active.',
+    ),
+  tool: z.enum(TOOLS).optional().describe('Only sessions from this tool, such as codex.'),
+  budget: z
+    .number()
+    .int()
+    .min(MIN_BUDGET)
+    .max(MCP_HANDOFF_BUDGET)
+    .optional()
+    .describe(
+      `Size in estimated tokens, ${String(MIN_BUDGET)} to ${String(MCP_HANDOFF_BUDGET)} (default 1500).`,
+    ),
 });
 
 function text(header: string, body: string): CallToolResult {
@@ -198,6 +227,71 @@ export function createServer(o: McpOptions): McpServer {
         const { header, body } = renderFile(f);
         return text(header, body);
       }),
+  );
+
+  server.registerTool(
+    'relay_handoff',
+    {
+      title: 'Hand off from an earlier session',
+      description:
+        'Where an earlier session in this project left off, from this tool or another: its asks, ' +
+        'files edited, last test and uncommitted files. Sessions active in the last few minutes ' +
+        'are skipped, since one is probably this one. If several could be meant it lists them: ' +
+        'call it again with a session id.',
+      inputSchema: HANDOFF_INPUT,
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    async (args) => {
+      const h = o.handoff;
+      if (h === undefined)
+        return failure('Handoff is not set up in this server. Run `relaybook doctor`.');
+      try {
+        const made = await produceHandoff({
+          home: o.home,
+          adapters: h.adapters(),
+          masker: o.masker,
+          cwd: h.cwd,
+          projects: h.projects,
+          now,
+          target: 'mcp',
+          budgetTokens: args.budget ?? 1_500,
+          pick: 'mcp',
+          skipActive: true,
+          ...(args.session === undefined ? {} : { session: args.session }),
+          ...(args.tool === undefined ? {} : { tool: args.tool }),
+        });
+        o.log.info('mcp.handoff', { status: made.status });
+        const header =
+          made.status === 'chosen'
+            ? 'Handoff from an earlier session in this project.'
+            : made.status === 'ambiguous'
+              ? 'More than one earlier session could be meant, so no packet was built.'
+              : 'There is no earlier session to hand off from.';
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `${header}
+
+${made.text}`,
+            },
+          ],
+        };
+      } catch (err) {
+        if (err instanceof HandoffError) {
+          const same = err.matches.map((m) => `${m.tool} ${m.session}`).join(', ');
+          return failure(
+            `${err.message}${same === '' ? '' : ` They are: ${same}.`} Call relay_handoff without a session to list the candidates.`,
+          );
+        }
+        if (err instanceof StoreError) {
+          o.log.warn('mcp.index', { tool: 'relay_handoff', code: err.code });
+          return failure(`${err.message} ${err.fix}`);
+        }
+        o.log.error('mcp.tool', err, { tool: 'relay_handoff' });
+        return failure('Relaybook could not answer that. Run `relaybook doctor`.');
+      }
+    },
   );
 
   return server;
