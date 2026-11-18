@@ -70,15 +70,27 @@ const STATE_TEXT: Record<HandoffPacket['state'], string> = {
   idle: 'idle, no stop record',
 };
 
+// eslint-disable-next-line no-control-regex
+const LINE_BREAKS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
+
+/**
+ * A file name on one line. A name can hold a line break (on POSIX any byte but `/` and NUL is
+ * allowed), and a name from someone else's repository must not start a line of its own
+ * inside the packet. Control characters and Unicode line separators become spaces.
+ */
+export function pathText(file: string, max = 200): string {
+  return oneLine(file.replace(LINE_BREAKS, ' '), max);
+}
+
 /** A path for display: relative to the session's folder when it's under it. */
 function shown(file: string, cwd: string | null): string {
-  const f = file.replace(/\\/g, '/');
-  if (cwd === null) return f;
+  const f = file.replace(LINE_BREAKS, ' ').replace(/\\/g, '/');
+  if (cwd === null) return pathText(f);
   const base = cwd.replace(/\\/g, '/').replace(/\/+$/, '');
   const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
   if (f.length > base.length + 1 && same(f.slice(0, base.length + 1), `${base}/`))
-    return f.slice(base.length + 1);
-  return f;
+    return pathText(f.slice(base.length + 1));
+  return pathText(f);
 }
 
 function listLine(label: string, items: string[], keep: number, total: number): string {
@@ -165,7 +177,9 @@ function body(p: HandoffPacket, now: number, d: Detail): string {
     lines.push(
       listLine(
         'Uncommitted files',
-        p.uncommitted.map((u) => `${u.path} [${u.status.trim() === '' ? '?' : u.status.trim()}]`),
+        p.uncommitted.map(
+          (u) => `${pathText(u.path)} [${u.status.trim() === '' ? '?' : u.status.trim()}]`,
+        ),
         d.uncommitted,
         p.uncommitted.length,
       ),
