@@ -4,7 +4,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { canonicalPath } from './paths.ts';
-import { oldestRoot, projectOf, ProjectResolver, type GitRunner } from './project.ts';
+import {
+  oldestRoot,
+  projectOf,
+  projectOfAsync,
+  ProjectResolver,
+  type GitRunner,
+} from './project.ts';
 
 const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
@@ -37,6 +43,19 @@ describe('projectOf with a fake git', () => {
       root: canonicalPath('/repo'),
       source: 'path',
     });
+  });
+
+  it('starts no real process when it was given a fake git', async () => {
+    let calls = 0;
+    const fake: GitRunner = () => {
+      calls++;
+      return null;
+    };
+    const r = new ProjectResolver(fake);
+    await r.prime('/somewhere/else');
+    expect(calls).toBe(0);
+    expect(r.resolve('/somewhere/else').source).toBe('path');
+    expect(calls).toBe(1);
   });
 
   it('caches per folder', () => {
@@ -105,5 +124,24 @@ describe('projectOf with real git', () => {
   it('uses the path for a folder that no longer exists', () => {
     const gone = path.join(root, 'gone', 'x');
     expect(projectOf(gone)).toEqual({ id: canonicalPath(gone), root: null, source: 'path' });
+  });
+
+  it('finds the same project without blocking, from the top folder and from a subfolder', async () => {
+    const repo = path.join(root, 'async-repo');
+    mkdirSync(path.join(repo, 'src', 'deep'), { recursive: true });
+    git(repo, 'init', '-q');
+    writeFileSync(path.join(repo, 'a.txt'), 'a');
+    git(repo, 'add', 'a.txt');
+    git(repo, 'commit', '-q', '-m', 'first');
+    const sub = path.join(repo, 'src', 'deep');
+    expect(await projectOfAsync(repo)).toEqual(projectOf(repo));
+    expect(await projectOfAsync(sub)).toEqual(projectOf(sub));
+    expect(await projectOfAsync(sub)).toMatchObject({ source: 'git' });
+    const gone = path.join(root, 'gone-async');
+    expect(await projectOfAsync(gone)).toEqual(projectOf(gone));
+    // A resolver that is primed answers `resolve` from what prime found.
+    const r = new ProjectResolver();
+    await r.prime(sub);
+    expect(r.resolve(sub)).toEqual(projectOf(sub));
   });
 });

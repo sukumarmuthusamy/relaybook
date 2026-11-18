@@ -421,7 +421,11 @@ export function listHandoffCandidates(o: HandoffOptions): HandoffCandidate[] {
   }
 }
 
-export async function buildHandoff(o: HandoffOptions): Promise<HandoffResult> {
+export async function buildHandoff(opts: HandoffOptions): Promise<HandoffResult> {
+  // The folder's project is found with its git calls started together, not one after the other.
+  const projects = opts.projects ?? new ProjectResolver();
+  await projects.prime(opts.cwd);
+  const o: HandoffOptions = { ...opts, projects };
   const store = Store.open(o.home.index, { readOnly: true });
   try {
     const b = new Builder(o, store);

@@ -5,7 +5,7 @@
 // wins, with the hash as a tie-break. Without git, without commits, or when the folder
 // no longer exists, the project is its canonical path.
 
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { gitExecutable } from './gitexe.ts';
 import { canonicalPath, pathKey } from './paths.ts';
@@ -43,6 +43,36 @@ export const runGit: GitRunner = (cwd, args) => {
   }
 };
 
+export type AsyncGitRunner = (cwd: string, args: readonly string[]) => Promise<string | null>;
+
+/** `runGit`, without blocking: the same program, folder, environment and limits. */
+export const runGitAsync: AsyncGitRunner = (cwd, args) =>
+  new Promise((resolve) => {
+    try {
+      const exe = gitExecutable();
+      if (exe === null) {
+        resolve(null);
+        return;
+      }
+      execFile(
+        exe,
+        ['-C', cwd, '-c', 'core.fsmonitor=false', ...args],
+        {
+          cwd: tmpdir(),
+          encoding: 'utf8',
+          timeout: 5_000,
+          windowsHide: true,
+          env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
+        },
+        (err, stdout) => {
+          resolve(err === null ? stdout : null);
+        },
+      );
+    } catch {
+      resolve(null);
+    }
+  });
+
 const HASH = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 
 /** Picks the oldest root commit from `git log --max-parents=0 --format="%H %ct"` output. */
@@ -59,24 +89,62 @@ export function oldestRoot(output: string): string | null {
   return best?.hash ?? null;
 }
 
-export function projectOf(cwd: string, git: GitRunner = runGit): ProjectInfo {
-  const dir = canonicalPath(cwd);
-  const top = git(dir, ['rev-parse', '--show-toplevel'])?.trim();
+const ROOTS = ['log', '--max-parents=0', '--format=%H %ct', 'HEAD'] as const;
+
+function fromGit(dir: string, topOut: string | null, rootsOut: string | null): ProjectInfo {
+  const top = topOut?.trim();
   if (top === undefined || top === '') return { id: dir, root: null, source: 'path' };
   const root = canonicalPath(top);
-  const roots = git(root, ['log', '--max-parents=0', '--format=%H %ct', 'HEAD']);
-  const first = roots === null ? null : oldestRoot(roots);
+  const first = rootsOut === null ? null : oldestRoot(rootsOut);
   if (first === null) return { id: root, root, source: 'path' };
   return { id: first, root, source: 'git' };
+}
+
+export function projectOf(cwd: string, git: GitRunner = runGit): ProjectInfo {
+  const dir = canonicalPath(cwd);
+  const top = git(dir, ['rev-parse', '--show-toplevel']);
+  if (top === null || top.trim() === '') return fromGit(dir, null, null);
+  return fromGit(dir, top, git(canonicalPath(top.trim()), ROOTS));
+}
+
+/**
+ * `projectOf` with the two git calls started together. The root commits are read from the
+ * folder itself, which is in the same repository as its top folder, so the answer is the same.
+ */
+export async function projectOfAsync(
+  cwd: string,
+  git: AsyncGitRunner = runGitAsync,
+): Promise<ProjectInfo> {
+  const dir = canonicalPath(cwd);
+  const [top, roots] = await Promise.all([
+    git(dir, ['rev-parse', '--show-toplevel']),
+    git(dir, ROOTS),
+  ]);
+  return fromGit(dir, top, roots);
 }
 
 /** Resolves projects once per folder for the life of the resolver (one sync). */
 export class ProjectResolver {
   private readonly cache = new Map<string, ProjectInfo>();
   private readonly git: GitRunner;
+  private readonly gitAsync: AsyncGitRunner | null;
 
-  constructor(git: GitRunner = runGit) {
+  /**
+   * `gitAsync` is used only by `prime`. With a custom `git` and no `gitAsync` there is none,
+   * so a resolver given a fake git never starts a real process.
+   */
+  constructor(git: GitRunner = runGit, gitAsync?: AsyncGitRunner | null) {
     this.git = git;
+    this.gitAsync = gitAsync !== undefined ? gitAsync : git === runGit ? runGitAsync : null;
+  }
+
+  /** Resolves `cwd` ahead of time without blocking, so a later `resolve` finds it. */
+  async prime(cwd: string): Promise<void> {
+    if (this.gitAsync === null) return;
+    const key = pathKey(canonicalPath(cwd));
+    if (this.cache.has(key)) return;
+    const info = await projectOfAsync(cwd, this.gitAsync);
+    if (!this.cache.has(key)) this.cache.set(key, info);
   }
 
   resolve(cwd: string): ProjectInfo {
