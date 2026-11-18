@@ -20,7 +20,7 @@ import { OPEN } from '@relaybook/core';
 
 const FIXTURE = path.join(import.meta.dirname, '../../adapters/fixtures/claude-code/2.1.318');
 const SRC = path.join(import.meta.dirname, 'hook.ts');
-const DIST = path.join(import.meta.dirname, '../dist/hook.js');
+const DIST = path.join(import.meta.dirname, '../dist/bundle/hook.js');
 const NEWEST = '0f33c8fe-bca8-48cc-b147-cc71d02040a5';
 const DEMO = String.raw`C:\work\demo`;
 

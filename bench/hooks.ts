@@ -30,7 +30,12 @@ import {
 } from '@relaybook/core';
 import { claudeTranscript, corpus, END, sessionEvents } from './corpus.ts';
 
-const HOOK = path.join(import.meta.dirname, '../packages/hooks/dist/hook.js');
+// What ships is the bundle; `--unbundled` times the per-file build for comparison.
+const UNBUNDLED = process.argv.includes('--unbundled');
+const HOOK = path.join(
+  import.meta.dirname,
+  UNBUNDLED ? '../packages/hooks/dist/hook.js' : '../packages/hooks/dist/bundle/hook.js',
+);
 const NEWEST = 'ffffffff-0000-4000-8000-000000000001';
 
 /** The approved gates (ms): overhead over bare node, and an absolute ceiling, p95. */
@@ -357,6 +362,7 @@ function main(): number {
       dir: { type: 'string' },
       keep: { type: 'boolean', default: false },
       'start-only': { type: 'boolean', default: false },
+      unbundled: { type: 'boolean', default: false },
     },
   });
   if (!existsSync(HOOK)) throw new Error('Build first: npm run build');
@@ -384,6 +390,7 @@ function main(): number {
   const report = {
     platform: process.platform,
     node: process.version,
+    bundled: !UNBUNDLED,
     runs: args.runs,
     sessions: args.sessions,
     eventsPerSession: args.events,

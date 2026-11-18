@@ -2,7 +2,7 @@
 
 Relaybook reads your session history and copies parts of it into a local index, so every package that runs in that process can see what it sees. We keep the list short, pin exact versions, and give each package a paragraph here explaining why it's there. Everything else, including SQLite, argument parsing, hashing and file locking, comes from Node's standard library.
 
-Dev dependencies (TypeScript, ESLint, Prettier, Vitest, fast-check) aren't covered here. They never ship in the published packages.
+Dev dependencies (TypeScript, ESLint, Prettier, Vitest, fast-check) aren't covered here, apart from the bundler described at the end. They never ship in the published packages.
 
 ## @modelcontextprotocol/server 2.4.0
 
@@ -31,6 +31,17 @@ This holds the protocol types, the JSON-RPC message schemas and the transport in
 - **Install scripts:** none. No dependencies of its own.
 
 The MCP server package takes each tool's input schema as a zod schema, and it uses zod to check every message it receives. Relaybook declares it directly, pinned to the exact version, so the schemas we write and the ones the server checks come from the same copy. That also keeps the version fixed even though the MCP packages accept any `^4.2.0`.
+
+## esbuild 0.28.2 (development only)
+
+- **Used by:** `scripts/bundle-hook.ts`, run by `npm run build`.
+- **Licence:** MIT.
+- **Install scripts:** one `postinstall` that checks the platform binary is in place. It builds nothing, and the package works with scripts turned off.
+- **Ships:** no. It's a dev dependency of the repository root and is not in any published package's dependency list.
+
+A coding tool starts the hook as a new Node process each time a session begins, and a large part of that start was Node opening many small files (core, the adapters and the hook). Bundling them cut the median session start by about 40 ms on a Windows laptop, where opening a file is slow. The build puts them into a handful of files in `packages/hooks/dist/bundle/`, and that is what `connect` points a tool at. esbuild does this in under a second (0.4 s here), ships its own platform binary (no compiler is run on install), and is a single self-contained tool. The bundle holds only this repository's own code: `node:` modules stay external and the script fails if anything from `node_modules` would be bundled. The output is plain ESM and unminified, so it can be read and reviewed next to the source.
+
+**Limits:** it's a pre-1.0 package whose minor versions can change output, so the version is pinned and the bundle's tests (`scripts/bundle-hook.test.ts`) run on every upgrade. The bundle is built at publish time, not committed.
 
 ## Checking the list
 

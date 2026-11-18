@@ -239,6 +239,12 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: node packages/cli/dist/bin.js --version
+      # The hook as a tool starts it: with nothing on stdin it prints nothing and exits 0.
+      - name: Hook bundle starts
+        shell: bash
+        run: |
+          out=$(node packages/hooks/dist/bundle/hook.js claude-code Stop < /dev/null)
+          test -z "$out"
       - name: MCP handshake
         shell: bash
         env:

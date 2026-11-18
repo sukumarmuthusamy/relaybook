@@ -14,7 +14,7 @@
     "spikes/startup"
   ],
   "scripts": {
-    "build": "tsc -b tsconfig.build.json",
+    "build": "tsc -b tsconfig.build.json && node scripts/bundle-hook.ts",
     "typecheck": "tsc -b --noEmit && tsc -p tsconfig.packages.json && tsc -p bench/tsconfig.json",
     "lint": "eslint . && prettier --check .",
     "format:check": "prettier --check .",
@@ -31,6 +31,7 @@
     "@eslint/js": "10.0.1",
     "@types/node": "24.19.2",
     "@vitest/coverage-v8": "5.1.0",
+    "esbuild": "0.28.2",
     "eslint": "10.15.0",
     "fast-check": "4.10.2",
     "prettier": "3.9.10",
