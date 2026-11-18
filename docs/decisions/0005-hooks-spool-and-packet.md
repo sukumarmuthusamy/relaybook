@@ -70,7 +70,7 @@ The `hooks-timing` CI job runs `bench/hooks.ts` on GitHub's Linux, Windows and m
 | Session start, all in the project: overhead | 55    | 149.7   | 32.1             |
 | Session start, all in the project: p95      | 80.1  | 204     | 64.8             |
 
-Session start meets its gates on the Linux and Windows runners, with room. The Windows runner starts Node in about half the time of the laptop (bare p95 54 ms against about 110), so the same hook costs about 150 to 175 ms there against about 215 on the laptop. This is one run on each system; the gate is judged the same way on every change from now on.
+Session start meets its gates on the Linux and Windows runners, with room. The Windows runner starts Node in about half the time of the laptop (bare p95 54 ms against about 110), so the same hook costs about 150 to 175 ms there against about 215 on the laptop. A second run, in the full benchmark run, gave overheads of 38.2 and 37.8 ms on Linux and 152.8 and 146.5 ms on Windows. The gate is judged the same way on every change.
 
 ### A stop that starts the background sync
 
@@ -81,7 +81,7 @@ Session start meets its gates on the Linux and Windows runners, with room. The W
 | Spool one line                    | 27.2  | 58.7    | 29.2  |
 | Spool one line and start the sync | 51.3  | 130.2   | 32.6  |
 
-On Linux the overhead was 46.1 ms and then 54.5 ms against a gate of 30, and on Windows 236.2 ms and then 162.8 ms against a gate of 60 (its p95 was also over the 200 ms ceiling in the second run). The cost is starting a Node process, which is slow on Windows and costs about 24 ms on the Linux runner. It's paid by the first `Stop` after three quiet seconds, so at most once per turn. The spool-only hook meets its gate on all three systems.
+On Linux the overhead was 46.1 ms and then 54.5 ms against a gate of 30 (a second run gave 36.0 and 35.4), and on Windows 236.2 ms and then 162.8 ms against a gate of 60 (its p95 was also over the 200 ms ceiling in the second run). The cost is starting a Node process, which is slow on Windows and costs about 24 ms on the Linux runner. It's paid by the first `Stop` after three quiet seconds, so at most once per turn. The spool-only hook meets its gate on all three systems.
 
 Choices, none taken: leave the row gated and the check red; report it without a gate; or have `Stop` write only the spool line and let the next sync take it. The last makes stop records reach the journal later, so a packet built right after a session can show `unknown (no stop record)` more often.
 
