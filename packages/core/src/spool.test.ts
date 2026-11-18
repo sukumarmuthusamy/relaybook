@@ -3,8 +3,10 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,7 +22,13 @@ import { Logger } from './log.ts';
 import { Masker } from './mask/masker.ts';
 import { ProjectResolver } from './project.ts';
 import type { SpoolLine } from './spool.ts';
-import { formatSpoolLine, parseSpoolLine, spoolFile } from './spool.ts';
+import {
+  formatSpoolLine,
+  parseSpoolLine,
+  SPOOL_MAX_BYTES,
+  SPOOL_QUARANTINE_KEEP,
+  spoolFile,
+} from './spool.ts';
 import { Store } from './store/store.ts';
 import { sync } from './sync.ts';
 
@@ -206,6 +214,85 @@ describe('sync takes the spool', () => {
     const r = sync({ home, adapters: [adapter], masker, log, projects, now: () => NOW });
     expect(r.spool.added).toBe(0);
     expect(existsSync(path.join(home.journal, 'manual', 's1.jsonl'))).toBe(false);
+  });
+
+  describe('a damaged file in the spool folder', () => {
+    const work = (): string => `${spoolFile(home, 'manual')}.work`;
+    const run = (): ReturnType<typeof sync> => {
+      const file = path.join(root, 's1.txt');
+      writeFileSync(file, 'first ask\n');
+      return sync({
+        home,
+        adapters: [oneSession('s1', file)],
+        masker,
+        log,
+        projects,
+        now: () => NOW,
+      });
+    };
+    const aside = (): string[] => readdirSync(home.spool).filter((n) => n.includes('.bad-'));
+
+    it('does not stop the lines behind a .work that is a folder', () => {
+      mkdirSync(work(), { recursive: true });
+      put(formatSpoolLine(line()));
+      const r = run();
+      expect(r.spool).toEqual({ read: 1, added: 1, kept: 0, dropped: 0 });
+      expect(stops('s1')).toHaveLength(1);
+      expect(existsSync(spoolFile(home, 'manual'))).toBe(false);
+      expect(aside()).toHaveLength(1);
+    });
+
+    it('does not read a .work larger than the limit, and goes on with the next lines', () => {
+      mkdirSync(home.spool, { recursive: true });
+      writeFileSync(work(), Buffer.alloc(SPOOL_MAX_BYTES + 1, 0x61));
+      put(formatSpoolLine(line()));
+      const r = run();
+      expect(r.spool.added).toBe(1);
+      expect(stops('s1')).toHaveLength(1);
+      expect(existsSync(work())).toBe(false);
+      expect(aside()).toHaveLength(1);
+    });
+
+    it('sets aside a live spool file that is too large, and takes the next one', () => {
+      mkdirSync(home.spool, { recursive: true });
+      writeFileSync(spoolFile(home, 'manual'), Buffer.alloc(SPOOL_MAX_BYTES + 1, 0x61));
+      expect(run().spool.added).toBe(0);
+      expect(aside()).toHaveLength(1);
+      put(formatSpoolLine(line()));
+      expect(run().spool.added).toBe(1);
+    });
+
+    it('does not follow a link in the spool folder', () => {
+      const secret = path.join(root, 'elsewhere.txt');
+      writeFileSync(secret, `${formatSpoolLine(line())}\n`);
+      mkdirSync(home.spool, { recursive: true });
+      try {
+        symlinkSync(secret, spoolFile(home, 'manual'));
+      } catch {
+        return; // Links need a privilege some Windows accounts don't have.
+      }
+      expect(run().spool.added).toBe(0);
+      expect(readFileSync(secret, 'utf8')).toContain('"stop"'); // The target is untouched.
+      expect(existsSync(secret)).toBe(true);
+    });
+
+    it('keeps only a few damaged files', () => {
+      mkdirSync(home.spool, { recursive: true });
+      for (let i = 0; i < SPOOL_QUARANTINE_KEEP + 3; i++) {
+        mkdirSync(work(), { recursive: true });
+        const file = path.join(root, 's1.txt');
+        writeFileSync(file, 'first ask\n');
+        sync({
+          home,
+          adapters: [oneSession('s1', file)],
+          masker,
+          log,
+          projects,
+          now: () => NOW + i,
+        });
+      }
+      expect(aside()).toHaveLength(SPOOL_QUARANTINE_KEEP);
+    });
   });
 
   it('a missing spool is nothing to do', () => {

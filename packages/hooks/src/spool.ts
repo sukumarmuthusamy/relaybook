@@ -4,7 +4,7 @@
 // lines, and no lock is taken. The sync that later reads the file is in core (spool.ts).
 // The folder is found the same way core finds it, so both sides name the same place.
 
-import { appendFileSync, mkdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, lstatSync, mkdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import type { HookInput } from './input.ts';
@@ -32,13 +32,23 @@ export function spoolText(input: HookInput, stop: Stop, at: number): string {
   })}\n`;
 }
 
+/** What core's SPOOL_MAX_BYTES is (a test keeps them equal; the stop path imports no core). */
+export const SPOOL_MAX_BYTES = 16 * 1_048_576;
+
 /** Appends one line to the tool's spool file, making the folder if it isn't there. */
 export function appendSpool(root: string, input: HookInput, stop: Stop, at: number): void {
   const dir = path.join(root, 'spool');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  appendFileSync(path.join(dir, `${input.tool}.jsonl`), spoolText(input, stop, at), {
-    mode: 0o600,
-  });
+  const file = path.join(dir, `${input.tool}.jsonl`);
+  // Only a plain file of reasonable size: not a link someone left, and not one that no sync
+  // has taken for so long that it has grown past what a sync will read.
+  try {
+    const st = lstatSync(file);
+    if (!st.isFile() || st.size > SPOOL_MAX_BYTES) throw new Error('spool file');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+  }
+  appendFileSync(file, spoolText(input, stop, at), { mode: 0o600 });
 }
 
 /** A sync was started less than this long ago: don't start another. */

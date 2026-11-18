@@ -10,7 +10,16 @@
 // starts a new file and no line is lost. A line for a session the index doesn't have
 // yet waits for the next sync, up to a week.
 
-import { appendFileSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import {
+  appendFileSync,
+  closeSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readSync,
+  renameSync,
+  rmSync,
+} from 'node:fs';
 import path from 'node:path';
 import type { RelayEvent, StopReason, Tool } from './events.ts';
 import { isTool, keyedEventId, STOP_REASONS, STOP_SOURCE, TOOLS } from './events.ts';
@@ -23,6 +32,10 @@ import type { Tombstones } from './offrecord.ts';
 import type { Store } from './store/store.ts';
 
 export const SPOOL_VERSION = 1;
+/** A spool file larger than this is not ours: the hook writes lines of 1 KiB at most. */
+export const SPOOL_MAX_BYTES = 16 * 1_048_576;
+/** Damaged spool files kept for a look, per tool. */
+export const SPOOL_QUARANTINE_KEEP = 3;
 /** A longer line is not one of ours; the hook never writes one. */
 export const SPOOL_MAX_LINE = 1_024;
 /** A line for a session that never shows up in the index is dropped after this long. */
@@ -107,12 +120,75 @@ export interface IngestOptions {
 
 const WORK = '.work';
 
-function readIfThere(file: string): string | null {
+type SpoolRead =
+  { kind: 'missing' } | { kind: 'text'; text: string } | { kind: 'bad'; why: string };
+
+/**
+ * Reads a spool file, never more than SPOOL_MAX_BYTES, and only a plain file: a link, a
+ * folder or anything else in its place is "bad", as is a file that can't be read. A file
+ * another program holds for a moment (Windows) is not bad; that error is thrown, and the
+ * next sync tries again.
+ */
+function readSpoolFile(file: string): SpoolRead {
   try {
-    return retryBusy(() => readFileSync(file, 'utf8'));
+    return retryBusy(() => {
+      const st = lstatSync(file);
+      if (!st.isFile()) return { kind: 'bad', why: 'not a plain file' } as const;
+      if (st.size > SPOOL_MAX_BYTES) return { kind: 'bad', why: 'too large' } as const;
+      const fd = openSync(file, 'r');
+      try {
+        const chunks: Buffer[] = [];
+        const buf = Buffer.allocUnsafe(65_536);
+        let total = 0;
+        for (;;) {
+          const n = readSync(fd, buf, 0, buf.length, null);
+          if (n === 0) break;
+          total += n;
+          // It grew while it was being read.
+          if (total > SPOOL_MAX_BYTES) return { kind: 'bad', why: 'too large' } as const;
+          chunks.push(Buffer.from(buf.subarray(0, n)));
+        }
+        return { kind: 'text', text: Buffer.concat(chunks).toString('utf8') } as const;
+      } finally {
+        closeSync(fd);
+      }
+    });
   } catch (err) {
-    if (errorCode(err) === 'ENOENT') return null;
-    throw err;
+    const code = errorCode(err);
+    if (code === 'ENOENT') return { kind: 'missing' };
+    if (process.platform === 'win32' && (code === 'EBUSY' || code === 'EPERM' || code === 'EACCES'))
+      throw err;
+    return { kind: 'bad', why: code ?? 'unreadable' };
+  }
+}
+
+/**
+ * Sets a damaged spool file aside, so one bad file can't stop the lines behind it from
+ * being taken. It's renamed (a link is moved, never followed), a few are kept, and the
+ * rest are removed.
+ */
+function quarantine(o: IngestOptions, tool: Tool, file: string, why: string): void {
+  const aside = `${file}.bad-${String(o.now)}`;
+  try {
+    rmSync(aside, { recursive: true, force: true });
+    retryBusy(() => {
+      renameSync(file, aside);
+    });
+  } catch {
+    // It can't be moved: remove it, which for a link removes the link and not its target.
+    rmSync(file, { recursive: true, force: true });
+  }
+  o.log.warn('spool.quarantine', { tool, why });
+  try {
+    const base = path.basename(spoolFile(o.home, tool));
+    const old = readdirSync(o.home.spool)
+      .filter((n) => n.startsWith(base) && n.includes('.bad-'))
+      .map((n) => ({ n, t: Number(n.slice(n.lastIndexOf('.bad-') + 5)) }))
+      .sort((a, b) => b.t - a.t);
+    for (const x of old.slice(SPOOL_QUARANTINE_KEEP))
+      rmSync(path.join(o.home.spool, x.n), { recursive: true, force: true });
+  } catch {
+    // Tidying is best effort.
   }
 }
 
@@ -126,8 +202,12 @@ function ingestTool(o: IngestOptions, tool: Tool, report: SpoolReport): void {
   const work = `${file}${WORK}`;
   // A file taken by a sync that stopped halfway is read first; its events have stable ids,
   // and the lines hooks added since wait in the live file for the next sync.
-  let text = readIfThere(work);
-  if (text === null) {
+  let got = readSpoolFile(work);
+  if (got.kind === 'bad') {
+    quarantine(o, tool, work, got.why);
+    got = { kind: 'missing' };
+  }
+  if (got.kind === 'missing') {
     try {
       retryBusy(() => {
         renameSync(file, work);
@@ -136,9 +216,11 @@ function ingestTool(o: IngestOptions, tool: Tool, report: SpoolReport): void {
       if (errorCode(err) !== 'ENOENT') throw err;
       return;
     }
-    text = readIfThere(work);
-    if (text === null) return;
+    got = readSpoolFile(work);
+    if (got.kind === 'bad') quarantine(o, tool, work, got.why);
+    if (got.kind !== 'text') return;
   }
+  const text = got.text;
   const keep: string[] = [];
   const events: RelayEvent[] = [];
   for (const raw of text.split('\n')) {

@@ -1,4 +1,10 @@
-import { OPEN, parseSpoolLine, SPOOL_SESSION, STOP_REASONS } from '@relaybook/core';
+import {
+  OPEN,
+  parseSpoolLine,
+  SPOOL_MAX_BYTES as CORE_MAX,
+  SPOOL_SESSION,
+  STOP_REASONS,
+} from '@relaybook/core';
 import {
   cpSync,
   existsSync,
@@ -6,6 +12,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,7 +23,15 @@ import { parseInput, SESSION_ID } from './input.ts';
 import type { Reason } from './reasons.ts';
 import { stopFor } from './reasons.ts';
 import { runHook, syncAfter } from './run.ts';
-import { claimSync, dataRoot, ERROR_LOG_MAX, logCode, SYNC_GAP_MS } from './spool.ts';
+import {
+  appendSpool,
+  claimSync,
+  dataRoot,
+  ERROR_LOG_MAX,
+  logCode,
+  SPOOL_MAX_BYTES,
+  SYNC_GAP_MS,
+} from './spool.ts';
 
 const FIXTURE = path.join(import.meta.dirname, '../../adapters/fixtures/claude-code/2.1.318');
 const NEWEST = '0f33c8fe-bca8-48cc-b147-cc71d02040a5';
@@ -386,5 +401,47 @@ describe('the hook folder and error log', () => {
     expect(readFileSync(file, 'utf8')).toBe('x'.repeat(ERROR_LOG_MAX + 1));
     // A path that can't be a folder is not an error.
     logCode(path.join(file, 'nested'), 'codex', 'Stop', 'timeout', NOW);
+  });
+});
+
+describe('the hook refuses to append to a spool file that is not a plain, sane file', () => {
+  const input = parseInput(
+    'codex',
+    'Stop',
+    JSON.stringify({ session_id: 'abc', cwd: DEMO, hook_event_name: 'Stop' }),
+  );
+
+  it('uses the same limit as the sync', () => {
+    expect(SPOOL_MAX_BYTES).toBe(CORE_MAX);
+  });
+
+  it('throws for a folder, a file over the limit, and a link, and appends to a normal one', () => {
+    if (input === null) throw new Error('input');
+    const home = mkdtempSync(path.join(root, 'sp-'));
+    const stop = { reason: 'done', detail: null, source: 'hook:Stop' } as const;
+    const file = path.join(home, 'spool', 'codex.jsonl');
+    appendSpool(home, input, stop, NOW);
+    appendSpool(home, input, stop, NOW);
+    expect(readFileSync(file, 'utf8').trim().split('\n')).toHaveLength(2);
+    rmSync(file);
+    mkdirSync(file);
+    expect(() => {
+      appendSpool(home, input, stop, NOW);
+    }).toThrow();
+    rmSync(file, { recursive: true });
+    writeFileSync(file, Buffer.alloc(SPOOL_MAX_BYTES + 1, 0x61));
+    expect(() => {
+      appendSpool(home, input, stop, NOW);
+    }).toThrow();
+    rmSync(file);
+    try {
+      symlinkSync(path.join(home, 'target.txt'), file);
+    } catch {
+      return; // Links need a privilege some Windows accounts don't have.
+    }
+    expect(() => {
+      appendSpool(home, input, stop, NOW);
+    }).toThrow();
+    expect(existsSync(path.join(home, 'target.txt'))).toBe(false);
   });
 });
