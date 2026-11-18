@@ -16,6 +16,9 @@
     },
     {
       "path": "../mcp/tsconfig.build.json"
+    },
+    {
+      "path": "../hooks/tsconfig.build.json"
     }
   ]
 }

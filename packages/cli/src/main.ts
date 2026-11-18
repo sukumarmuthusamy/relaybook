@@ -13,6 +13,7 @@ import {
   runStatus,
   runSync,
 } from './commands.ts';
+import { CONNECT_TOOLS, isConnectTool, runConnect, runDisconnect } from './connect/command.ts';
 import type { Context } from './context.ts';
 import { createContext } from './context.ts';
 import { runDoctor } from './doctor.ts';
@@ -43,6 +44,10 @@ Commands:
       --budget <n>     Size in estimated tokens (default 1500, from 300 to 20000).
   file <path>          Past edits of a file, and the commands that named it.
       --all            Look in every project.
+  connect <tool>       Add Relaybook's MCP server and hooks to this project's files for
+                       claude-code or codex. Shows the changes; writes only with --write.
+      --write          Make the changes. A backup is kept; disconnect undoes them.
+  disconnect <tool>    Take those entries out again. Shows the changes; --write applies.
   status              What's stored, the last sync, and recent errors.
   doctor               Check the setup. Prints a fix line for each problem.
   mcp                  Start the MCP server on stdin and stdout.
@@ -192,6 +197,24 @@ export async function main(
         const file = positionals.join(' ').trim();
         if (file === '') throw usageError('file needs the path of a file.');
         return print(io, runFile(createContext(io), file, values['all'] === true), json);
+      }
+      case 'connect':
+      case 'disconnect': {
+        const { values, positionals } = parse(
+          rest,
+          { write: { type: 'boolean' }, user: { type: 'boolean' } },
+          true,
+        );
+        if (values['help'] === true) return help(io);
+        if (values['user'] === true)
+          throw usageError(
+            `${command} works on the project only: user-level hooks are not offered.`,
+          );
+        const [tool, ...extra] = positionals;
+        if (tool === undefined || extra.length > 0 || !isConnectTool(tool))
+          throw usageError(`${command} takes one tool: ${CONNECT_TOOLS.join(' or ')}.`);
+        const run = command === 'connect' ? runConnect : runDisconnect;
+        return print(io, run(createContext(io), tool, { write: values['write'] === true }), json);
       }
       case 'mcp': {
         const { values } = parse(rest, {});

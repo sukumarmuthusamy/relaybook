@@ -24,6 +24,7 @@
   "dependencies": {
     "@relaybook/adapters": "0.0.0",
     "@relaybook/core": "0.0.0",
+    "@relaybook/hooks": "0.0.0",
     "@relaybook/mcp": "0.0.0"
   }
 }
