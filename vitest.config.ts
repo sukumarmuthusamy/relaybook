@@ -21,8 +21,10 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: ['packages/*/src/**/*.ts'],
-      exclude: ['**/*.test.ts'],
-      // Line floors per package: 85% for core, adapters and mcp, 70% for cli, whose
+      // The hook entry only runs as a child process, where coverage can't see it; its
+      // behaviour is tested through entry.test.ts and everything it calls is covered.
+      exclude: ['**/*.test.ts', 'packages/hooks/src/hook.ts'],
+      // Line floors per package: 85% for core, adapters, hooks and mcp, 70% for cli, whose
       // entry point and doctor run mostly in child processes that coverage can't see.
       thresholds: {
         lines: 50,
@@ -32,6 +34,7 @@ export default defineConfig({
         'packages/core/src/**': { lines: 85, functions: 85, branches: 75, statements: 85 },
         'packages/adapters/src/**': { lines: 85, functions: 85, branches: 75, statements: 85 },
         'packages/mcp/src/**': { lines: 85, functions: 80, branches: 55, statements: 80 },
+        'packages/hooks/src/**': { lines: 85, functions: 85, branches: 70, statements: 85 },
         'packages/cli/src/**': { lines: 70, functions: 70, branches: 60, statements: 70 },
       },
     },

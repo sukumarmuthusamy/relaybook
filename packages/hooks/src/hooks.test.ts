@@ -16,7 +16,7 @@ import { parseInput, SESSION_ID } from './input.ts';
 import type { Reason } from './reasons.ts';
 import { stopFor } from './reasons.ts';
 import { runHook, syncAfter } from './run.ts';
-import { claimSync, SYNC_GAP_MS } from './spool.ts';
+import { claimSync, dataRoot, ERROR_LOG_MAX, logCode, SYNC_GAP_MS } from './spool.ts';
 
 const FIXTURE = path.join(import.meta.dirname, '../../adapters/fixtures/claude-code/2.1.318');
 const NEWEST = '0f33c8fe-bca8-48cc-b147-cc71d02040a5';
@@ -362,5 +362,29 @@ describe('session start', () => {
         now: () => NOW,
       }),
     ).toBe('');
+  });
+});
+
+describe('the hook folder and error log', () => {
+  it('finds the data folder, and refuses a relative RELAYBOOK_HOME', () => {
+    expect(dataRoot({ RELAYBOOK_HOME: root })).toBe(root);
+    expect(dataRoot({ RELAYBOOK_HOME: 'relative/home' })).toBeNull();
+    expect(dataRoot({ HOME: root })).toBe(path.join(root, '.relaybook'));
+    expect(dataRoot({ USERPROFILE: root })).toBe(path.join(root, '.relaybook'));
+  });
+
+  it('logs a short code with the event, never text from the input, and stops at its cap', () => {
+    const home = mkdtempSync(path.join(root, 'log-'));
+    logCode(null, 'codex', 'Stop', 'input', NOW);
+    expect(existsSync(path.join(home, 'logs'))).toBe(false);
+    logCode(home, 'cod ex/../x', 'Sto p', 'timeout', NOW);
+    const file = path.join(home, 'logs', 'hook.jsonl');
+    const line = JSON.parse(readFileSync(file, 'utf8').trim()) as Record<string, unknown>;
+    expect(line).toEqual({ at: NOW, tool: 'cod_ex_.._x', event: 'Sto_p', code: 'timeout' });
+    writeFileSync(file, 'x'.repeat(ERROR_LOG_MAX + 1));
+    logCode(home, 'codex', 'Stop', 'timeout', NOW);
+    expect(readFileSync(file, 'utf8')).toBe('x'.repeat(ERROR_LOG_MAX + 1));
+    // A path that can't be a folder is not an error.
+    logCode(path.join(file, 'nested'), 'codex', 'Stop', 'timeout', NOW);
   });
 });
