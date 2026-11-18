@@ -11,6 +11,9 @@
       "path": "packages/mcp/tsconfig.build.json"
     },
     {
+      "path": "packages/hooks/tsconfig.build.json"
+    },
+    {
       "path": "packages/cli/tsconfig.build.json"
     }
   ]

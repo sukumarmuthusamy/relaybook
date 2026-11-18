@@ -1,0 +1,25 @@
+{
+  "name": "@relaybook/hooks",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The hook entry coding tools call: hand off a session at its start, note when one stops.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24.15.0"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@relaybook/adapters": "0.0.0",
+    "@relaybook/core": "0.0.0"
+  }
+}
