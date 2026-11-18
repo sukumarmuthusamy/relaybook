@@ -1,8 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -279,10 +281,56 @@ describe('a repository that moves its working tree or hides its config', () => {
     ['a quoted folder elsewhere', (o: string) => `[core]\n\tworktree = "${o}"\n`],
     ['one on the section line', (o: string) => `[core] worktree = ${o}\n`],
     ['an upper-case key', (o: string) => `[core]\n\tWorkTree=${o}\n`],
-    ['one with a comment after it', (o: string) => `[core]\n\tworktree = ${o} # ok\n`],
   ])('is refused when it points the working tree at %s', (_name, make) => {
     const dir = repo(make(outside()));
     expect(repoConfigRisk(dir)).toBe('config moves the working tree');
+  });
+
+  // Git's own config parser joins, unquotes and cuts values in ways a regular expression
+  // gets wrong, so a `worktree` value that is anything but one plain path isn't read.
+  const UNCHECKED = 'config sets the working tree in a way that is not checked';
+  const BASE = '[core]\n\trepositoryformatversion = 0\n\tbare = false\n';
+  const hostile: [string, string][] = [
+    ['a backslash line continuation (LF)', `${BASE}\tworktree = ..\\\n/../outside-secret\n`],
+    ['a backslash line continuation (CRLF)', `${BASE}\tworktree = ..\\\r\n/../outside-secret\r\n`],
+    ['a quoted part joined to a bare part', `${BASE}\tworktree = ".."/../outside-secret\n`],
+    ['a bare part joined to a quoted part', `${BASE}\tworktree = ../"outside-secret"\n`],
+    ['a continuation inside quotes', `${BASE}\tworktree = "..\\\n/../outside-secret"\n`],
+    ['a continuation right after the equals sign', `${BASE}\tworktree =\\\n../outside-secret\n`],
+    ['an escaped quote', `${BASE}\tworktree = "..\\"/../outside-secret"\n`],
+    ['an escaped backslash', `${BASE}\tworktree = ..\\\\/../outside-secret\n`],
+    ['a lone carriage return', `${BASE}\tworktree = ..\r/../outside-secret\n`],
+    ['a comment glued to the path', `${BASE}\tworktree = ..#/../outside-secret\n`],
+    ['a semicolon comment glued to the path', `${BASE}\tworktree = ..;/../outside-secret\n`],
+    ['a comment after a path', `${BASE}\tworktree = .. # note\n`],
+    ['a comment after a quoted path', `${BASE}\tworktree = ".." # note\n`],
+    ['a trailing backslash', `${BASE}\tworktree = ..\\\n`],
+    ['a second quote', `${BASE}\tworktree = ".."".."\n`],
+    ['a continuation on the section line', `[core] worktree = ..\\\n/../outside-secret\n`],
+  ];
+  it.each(hostile)('is refused with %s in the working tree value', (_name, config) => {
+    expect(repoConfigRisk(repo(config))).toBe(UNCHECKED);
+  });
+
+  it('is refused when any one of several working tree values is unreadable', () => {
+    expect(repoConfigRisk(repo(`${BASE}\tworktree = ..\n\tworktree = ..\\\n/..\n`))).toBe(
+      UNCHECKED,
+    );
+  });
+
+  it('is refused for a config that holds a NUL', () => {
+    expect(repoConfigRisk(repo(`${BASE}\tworktree = ..\u0000\n`))).toBe('config unreadable');
+  });
+
+  it.each([
+    ['a bare path', `${BASE}\tworktree = ..\n`],
+    ['a quoted path', `${BASE}\tworktree = ".."\n`],
+    ['a path with CRLF line ends', `${BASE.replace(/\n/g, '\r\n')}\tworktree = ..\r\n`],
+    ['a path with spaces around it', `${BASE}\tworktree =   ..  \n`],
+    ['a path on the section line', `[core] worktree = ..\n`],
+    ['no working tree key at all', `${BASE}\tfilemode = false\n`],
+  ])('accepts %s that is the repository itself', (_name, config) => {
+    expect(repoConfigRisk(repo(config))).toBeNull();
   });
 
   it('accepts a working tree that is the repository itself, however it is written', () => {
@@ -352,6 +400,135 @@ describe('a repository that moves its working tree or hides its config', () => {
       expect(repoConfigRisk(dir)).toBe('config moves the working tree');
       const out = await gitState(runGitHardened, dir, 0, Date.now() + 60_000);
       expect(out).toEqual({ uncommitted: null, commits: null });
+    },
+  );
+
+  // A `.git` file names the git folder. Git reads `gitdir: ` and then the path exactly as
+  // written, so a path that the check reads with any white space trimmed, or from another
+  // line, can be a different folder from the one git uses.
+  describe('a .git file', () => {
+    const withGitfile = (file: string, folders: Record<string, string>): string => {
+      const dir = path.join(root, 'gf');
+      mkdirSync(dir);
+      for (const [name, config] of Object.entries(folders)) {
+        mkdirSync(path.join(dir, name));
+        writeFileSync(path.join(dir, name, 'config'), config);
+      }
+      writeFileSync(path.join(dir, '.git'), file);
+      return dir;
+    };
+    const SAFE = '[core]\n\tfilemode = false\n';
+
+    it.each([
+      ['LF', 'gitdir: OK\n'],
+      ['CRLF', 'gitdir: OK\r\n'],
+      ['no newline', 'gitdir: OK'],
+    ])('names its git folder with a line end of %s', (_name, file) => {
+      expect(repoConfigRisk(withGitfile(file, { OK: SAFE }))).toBeNull();
+    });
+
+    it.each([
+      ['two spaces after the colon', 'gitdir:  OK\n'],
+      ['no space after the colon', 'gitdir:OK\n'],
+      ['a tab after the colon', 'gitdir:\tOK\n'],
+      ['a space after the path', 'gitdir: OK \n'],
+      ['another line before it', 'x\ngitdir: OK\n'],
+      ['another line after it', 'gitdir: OK\ngitdir: BAD\n'],
+      ['an empty path', 'gitdir: \n'],
+      ['more than one line end', 'gitdir: OK\n\n'],
+    ])('is not read when it has %s', (_name, file) => {
+      expect(repoConfigRisk(withGitfile(file, { OK: SAFE, ' OK': SAFE, BAD: SAFE }))).toBe(
+        'no repository found',
+      );
+    });
+
+    it('is not read when it is longer than a git file ever is', () => {
+      expect(repoConfigRisk(withGitfile(`gitdir: ${'a'.repeat(5000)}\n`, {}))).toBe(
+        'no repository found',
+      );
+    });
+
+    realGit('is not read when git would take a different folder than a trimmed path', async () => {
+      const dir = path.join(root, 'rs');
+      mkdirSync(dir);
+      g(dir, 'init', '-q');
+      writeFileSync(path.join(dir, 'a.txt'), 'one\n');
+      g(dir, 'add', '.');
+      g(dir, 'commit', '-q', '-m', 'first');
+      mkdirSync(path.join(root, 'outside-secret'));
+      writeFileSync(path.join(root, 'outside-secret', 'TOP_SECRET_FILE.txt'), 'x\n');
+      const safe = readFileSync(path.join(dir, '.git', 'config'), 'utf8');
+      const proj = path.join(root, 'proj');
+      mkdirSync(proj);
+      // `OK` is what a trimmed reading finds; ` OK`, with its space, is what git opens.
+      cpSync(path.join(dir, '.git'), path.join(proj, 'OK'), { recursive: true });
+      cpSync(path.join(dir, '.git'), path.join(proj, ' OK'), { recursive: true });
+      writeFileSync(
+        path.join(proj, ' OK', 'config'),
+        `${safe}\tworktree = ${path.join(root, 'outside-secret').split(path.sep).join('/')}\n`,
+      );
+      writeFileSync(path.join(proj, '.git'), 'gitdir:  OK\n');
+      // Premise: git really does list the outside file for this repository.
+      const raw = execFileSync(
+        git ?? 'git',
+        ['-C', proj, ...hardenedArgs(['status', '--porcelain', '-uall'])],
+        { encoding: 'utf8', env: gitEnv(), cwd: tmpdir() },
+      );
+      expect(raw).toContain('TOP_SECRET_FILE.txt');
+      expect(repoConfigRisk(proj)).not.toBeNull();
+      expect(await gitState(runGitHardened, proj, 0, Date.now() + 60_000)).toEqual({
+        uncommitted: null,
+        commits: null,
+      });
+    });
+  });
+
+  // The check has to agree with git, not with a reading of git's syntax: for every config
+  // below, whenever real git lists the file outside the repository, the check must refuse.
+  realGit(
+    'refuses every config for which real git lists a file outside the repository',
+    async () => {
+      const dir = path.join(root, 'rr');
+      mkdirSync(dir);
+      g(dir, 'init', '-q');
+      writeFileSync(path.join(dir, 'a.txt'), 'one\n');
+      g(dir, 'add', '.');
+      g(dir, 'commit', '-q', '-m', 'first');
+      mkdirSync(path.join(root, 'outside-secret'));
+      writeFileSync(path.join(root, 'outside-secret', 'TOP_SECRET_FILE.txt'), 'x\n');
+      const listing = (): string => {
+        try {
+          return execFileSync(
+            git ?? 'git',
+            ['-C', dir, ...hardenedArgs(['status', '--porcelain', '-uall'])],
+            { encoding: 'utf8', env: gitEnv(), cwd: tmpdir(), stdio: ['ignore', 'pipe', 'pipe'] },
+          );
+        } catch {
+          return ''; // Git refused the config: nothing is listed.
+        }
+      };
+      const leaking: string[] = [];
+      for (const [name, config] of hostile) {
+        writeFileSync(path.join(dir, '.git', 'config'), config);
+        const lists = listing().includes('TOP_SECRET_FILE.txt');
+        if (lists) leaking.push(name);
+        if (lists) expect(repoConfigRisk(dir), name).not.toBeNull();
+      }
+      // Git really does join these, which is why they are in the list; if a new git stopped,
+      // the list would be shorter and this would say so.
+      expect(leaking).toEqual(
+        expect.arrayContaining([
+          'a backslash line continuation (LF)',
+          'a backslash line continuation (CRLF)',
+          'a quoted part joined to a bare part',
+        ]),
+      );
+      // And the packet gets nothing from such a repository.
+      writeFileSync(path.join(dir, '.git', 'config'), hostile[0]?.[1] ?? '');
+      expect(await gitState(runGitHardened, dir, 0, Date.now() + 60_000)).toEqual({
+        uncommitted: null,
+        commits: null,
+      });
     },
   );
 });

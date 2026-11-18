@@ -93,12 +93,22 @@ function configFiles(cwd: string): RepoFiles | null {
       };
     if (st?.isFile() === true) {
       // A linked worktree or a submodule: `gitdir: <path>`, with the shared config one up.
-      const m = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dot, 'utf8').slice(0, 4096));
-      if (m?.[1] === undefined) return null;
-      const gitDir = path.resolve(dir, m[1]);
+      // Git takes the whole file: `gitdir: ` and then the path, whatever it holds, up to the
+      // newline. So the file is read the same way or not at all: one line, one space, and a
+      // path that doesn't start or end with white space (git keeps it, and `  x` and `x` are
+      // two folders), in a file of a plain size.
+      const gitfile = readFileSync(dot, 'utf8');
+      const m = gitfile.length > 4096 ? null : /^gitdir: ([^\r\n]+)\r?\n?$/.exec(gitfile);
+      const target = m?.[1];
+      if (target?.trim() !== target || target === undefined) return null;
+      const gitDir = path.resolve(dir, target);
       let common = gitDir;
       try {
-        const c = readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim();
+        // Git cuts trailing white space off `commondir` and nothing else.
+        const c = readFileSync(path.join(gitDir, 'commondir'), 'utf8').replace(
+          /[ \t\n\v\f\r]+$/,
+          '',
+        );
         if (c !== '') common = path.resolve(gitDir, c);
       } catch {
         // No commondir: the git folder holds the config itself.
@@ -119,18 +129,43 @@ function configFiles(cwd: string): RepoFiles | null {
   return null;
 }
 
-/** `core.worktree` (and any other `worktree` key) in a config's text, as written. */
-function worktreeValues(text: string): string[] {
-  const out: string[] = [];
-  for (const m of text.matchAll(/(?:^|[\s\]])worktree[ \t]*=[ \t]*([^\r\n]*)/gim)) {
-    let v = (m[1] ?? '').trim();
-    if (v.startsWith('"')) {
-      const end = v.indexOf('"', 1);
-      v = end === -1 ? v.slice(1) : v.slice(1, end);
-    } else {
-      v = v.replace(/[ \t]+[#;].*$/, '');
-    }
-    out.push(v);
+/** Whether text holds a control character git reads differently from a plain path (not a tab). */
+function hasControlChar(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if ((c < 0x20 && c !== 0x09) || c === 0x7f) return true;
+  }
+  return false;
+}
+
+/**
+ * The value of one `worktree` key, but only when it is a plain path whose meaning can't
+ * depend on git's own config parser: one bare word or one quoted string, with no escape,
+ * line continuation, comment, second quote or control character. Anything else is null,
+ * which refuses the config. Git joins a value that ends in a backslash with the next
+ * line, joins `".."/x` into one path, and reads `\"`, `\\`, `#` and `;` in ways a regular
+ * expression gets wrong, so a value that uses any of that isn't read at all.
+ */
+export function plainWorktreeValue(rest: string): string | null {
+  // The text after the `=` up to the end of its line, whose own `\r` of a CRLF is dropped.
+  // Git trims a space and a tab, and nothing else.
+  const raw = (rest.endsWith('\r') ? rest.slice(0, -1) : rest).replace(/^[ \t]+|[ \t]+$/g, '');
+  if (hasControlChar(raw) || raw.includes('\\')) return null;
+  if (raw.startsWith('"')) {
+    const m = /^"([^"]*)"$/.exec(raw);
+    return m?.[1] ?? null;
+  }
+  return /["#;]/.test(raw) ? null : raw;
+}
+
+/**
+ * Every `worktree` key's value in a config's text, in the order written: its path, or null
+ * for one that can't be read with certainty (see `plainWorktreeValue`).
+ */
+function worktreeValues(text: string): (string | null)[] {
+  const out: (string | null)[] = [];
+  for (const m of text.matchAll(/(?:^|[\s\]])worktree[ \t]*=([^\n]*)/gim)) {
+    out.push(plainWorktreeValue(m[1] ?? ''));
   }
   return out;
 }
@@ -167,10 +202,14 @@ export function repoConfigRisk(cwd: string): string | null {
       if (!st.isFile()) return 'config is not a plain file';
       if (st.size > MAX_CONFIG_BYTES) return 'config too large';
       const text = readFileSync(file, 'utf8');
+      // Git reads bytes up to a NUL as it goes; a config with one isn't read here at all.
+      if (text.includes('\u0000')) return 'config unreadable';
       if (INCLUDE.test(text)) return 'config includes another file';
       if (RISKY_KEY.test(text)) return 'config names a program to run';
-      for (const v of worktreeValues(text))
+      for (const v of worktreeValues(text)) {
+        if (v === null) return 'config sets the working tree in a way that is not checked';
         if (real(path.resolve(dir, v)) !== real(repo.top)) return 'config moves the working tree';
+      }
     }
     return null;
   } catch {
