@@ -19,6 +19,9 @@ import {
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { canonicalPath } from '@relaybook/core';
+import { CONNECT_TOOLS } from './connect/command.ts';
+import { checkConnection, checkHookLog, checkRestores, checkSpool } from './connect/status.ts';
 import type { Context } from './context.ts';
 import type { Output } from './commands.ts';
 import { EXIT, styleFor } from './io.ts';
@@ -324,7 +327,15 @@ export function runDoctor(ctx: Context, platform: NodeJS.Platform = process.plat
       // Discovery problems show up in sync.
     }
     checks.push(checkCursors(home, sources), checkIndex(home));
+    checks.push(
+      checkSpool(home, ctx.io.now()),
+      checkHookLog(home, ctx.io.now()),
+      checkRestores(home),
+    );
   }
+  // Which tools are connected in the folder doctor was run from: only Relaybook's own entries are read.
+  const project = ctx.projects.resolve(ctx.io.cwd).root ?? canonicalPath(ctx.io.cwd);
+  for (const tool of CONNECT_TOOLS) checks.push(checkConnection(tool, project));
   const s = styleFor(ctx.io);
   const mark = { ok: s.green('ok  '), warn: s.yellow('warn'), fail: s.red('FAIL') };
   const text: string[] = [];

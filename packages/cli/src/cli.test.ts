@@ -134,7 +134,20 @@ describe('relaybook, in process', () => {
   it('runs every doctor check', async () => {
     const d = json(await run(['doctor', '--json']));
     const names = (d['checks'] as { name: string }[]).map((c) => c.name);
-    expect(names).toEqual(['node', 'sqlite', 'permissions', 'lock', 'journal', 'cursors', 'index']);
+    expect(names).toEqual([
+      'node',
+      'sqlite',
+      'permissions',
+      'lock',
+      'journal',
+      'cursors',
+      'index',
+      'spool',
+      'hooks',
+      'connect backups',
+      'connect claude-code',
+      'connect codex',
+    ]);
   });
 
   it('refuses a second writer with the busy exit code', async () => {
