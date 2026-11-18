@@ -367,6 +367,27 @@ describe('session start', () => {
     expect(existsSync(path.join(bad, 'index.db'))).toBe(true);
   });
 
+  it('lists the candidates instead when config.json widens the ambiguity window', async () => {
+    const wide = path.join(root, 'wide-window');
+    mkdirSync(wide, { recursive: true });
+    cpSync(path.join(home, 'index.db'), path.join(wide, 'index.db'));
+    writeFileSync(
+      path.join(wide, 'config.json'),
+      JSON.stringify({ schema: 1, handoff: { ambiguityMinutes: 1440 } }),
+    );
+    const out = await runHook('codex', 'SessionStart', stdin({ source: 'startup' }), {
+      env: { ...env, RELAYBOOK_HOME: wide },
+      now: () => NOW,
+    });
+    expect(out).toContain('so no packet was built');
+    expect(out).not.toContain('Source: claude-code session');
+    const normal = await runHook('codex', 'SessionStart', stdin({ source: 'startup' }), {
+      env,
+      now: () => NOW,
+    });
+    expect(normal).toContain('Source: claude-code session');
+  });
+
   it('hands over nothing when the configuration is broken', async () => {
     const broken = path.join(root, 'broken-config');
     mkdirSync(broken, { recursive: true });

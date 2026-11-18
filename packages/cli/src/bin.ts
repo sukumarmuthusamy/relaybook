@@ -24,7 +24,12 @@ const code = await main(process.argv.slice(2), undefined, async (ctx) => {
     masker: ctx.masker,
     log: ctx.log,
     project: () => (project ??= currentProject(ctx)),
-    handoff: { adapters: ctx.adapters, cwd: ctx.io.cwd, projects: ctx.projects },
+    handoff: {
+      adapters: ctx.adapters,
+      cwd: ctx.io.cwd,
+      projects: ctx.projects,
+      ambiguityWindowMs: ctx.config.handoff.ambiguityMinutes * 60_000,
+    },
   });
 });
 process.exitCode = code;

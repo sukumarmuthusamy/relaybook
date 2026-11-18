@@ -1,5 +1,5 @@
 import { estimateTokens, OPEN } from '@relaybook/core';
-import { cpSync, mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -77,6 +77,20 @@ describe('relaybook handoff', () => {
     // A terminal gets the text itself, not the fenced form a model gets.
     expect(r.out).not.toContain(OPEN);
     expect(r.err).toBe('');
+  });
+
+  it('uses the ambiguity window in config.json: a wide one lists, a narrow one chooses', async () => {
+    const file = path.join(root, 'home', 'config.json');
+    try {
+      writeFileSync(file, JSON.stringify({ schema: 1, handoff: { ambiguityMinutes: 1440 } }));
+      const wide = await run(['handoff', '--json']);
+      expect(json(wide)['status']).toBe('ambiguous');
+      writeFileSync(file, JSON.stringify({ schema: 1, handoff: { ambiguityMinutes: 1 } }));
+      expect(json(await run(['handoff', '--json']))['status']).toBe('chosen');
+    } finally {
+      rmSync(file, { force: true });
+    }
+    expect(json(await run(['handoff', '--json']))['status']).toBe('chosen');
   });
 
   it('gives the packet as data with --json', async () => {

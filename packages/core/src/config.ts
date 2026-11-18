@@ -33,6 +33,15 @@ export interface Config {
    * optional, so a file with it still has schema 1 and older releases skip it.
    */
   tools: Partial<Record<Tool, { enabled: boolean }>>;
+  /** Optional section, like `tools`: a file without it has the defaults. */
+  handoff: {
+    /**
+     * Two earlier sessions whose last activity is within this many minutes of each other
+     * are both plausible sources, so no packet is chosen between them. 0 turns the check
+     * off (a session that may still be active still stops an automatic choice).
+     */
+    ambiguityMinutes: number;
+  };
 }
 
 export function defaultConfig(): Config {
@@ -41,6 +50,7 @@ export function defaultConfig(): Config {
     mask: { rules: [], allow: [] },
     log: { maxBytes: 1_048_576, keep: 3 },
     tools: {},
+    handoff: { ambiguityMinutes: 15 },
   };
 }
 
@@ -150,6 +160,16 @@ export function parseConfig(value: unknown, file = 'config.json'): Config {
       if (!isObject(t) || typeof t['enabled'] !== 'boolean')
         throw bad(file, `"tools.${id}" must be an object with "enabled": true or false`);
       config.tools[id] = { enabled: t['enabled'] };
+    }
+  }
+  const handoff = value['handoff'];
+  if (handoff !== undefined) {
+    if (!isObject(handoff)) throw bad(file, '"handoff" must be an object');
+    const minutes = handoff['ambiguityMinutes'];
+    if (minutes !== undefined) {
+      if (!Number.isSafeInteger(minutes) || (minutes as number) < 0 || (minutes as number) > 1440)
+        throw bad(file, '"handoff.ambiguityMinutes" must be a whole number from 0 to 1440');
+      config.handoff.ambiguityMinutes = minutes as number;
     }
   }
   return config;

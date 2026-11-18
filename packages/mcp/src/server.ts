@@ -34,7 +34,13 @@ export interface McpOptions {
   /** The current project as the index stores it (masked), or null without one. */
   project: () => string | null;
   /** What relay_handoff needs beyond the index: the live read, the folder and the projects. */
-  handoff?: { adapters: () => Adapter[]; cwd: string; projects: ProjectResolver };
+  handoff?: {
+    adapters: () => Adapter[];
+    cwd: string;
+    projects: ProjectResolver;
+    /** From config.json; the default when left out. */
+    ambiguityWindowMs?: number;
+  };
   now?: () => number;
 }
 
@@ -257,6 +263,7 @@ export function createServer(o: McpOptions): McpServer {
           budgetTokens: args.budget ?? 1_500,
           pick: 'mcp',
           skipActive: true,
+          ...(h.ambiguityWindowMs === undefined ? {} : { ambiguityWindowMs: h.ambiguityWindowMs }),
           ...(args.session === undefined ? {} : { session: args.session }),
           ...(args.tool === undefined ? {} : { tool: args.tool }),
         });

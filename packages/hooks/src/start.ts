@@ -49,6 +49,7 @@ export async function sessionStart(input: HookInput, o: StartOptions): Promise<s
       target: 'hook',
       budgetTokens: START_BUDGET,
       pick: 'mcp',
+      ambiguityWindowMs: rt.config.handoff.ambiguityMinutes * 60_000,
     });
     if (out.status === 'none') return '';
     // Size and ids only: what was injected is in the tool's own record, not in Relaybook's log.

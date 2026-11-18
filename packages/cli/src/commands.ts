@@ -275,6 +275,7 @@ export async function runHandoff(
     target: 'terminal' as const,
     budgetTokens: a.budget,
     pick: 'cli' as const,
+    ambiguityWindowMs: ctx.config.handoff.ambiguityMinutes * 60_000,
     list: a.list,
     ...(a.session === undefined ? {} : { session: a.session }),
     ...(a.tool === undefined ? {} : { tool: a.tool }),

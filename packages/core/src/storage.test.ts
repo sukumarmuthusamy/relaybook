@@ -123,6 +123,17 @@ describe('config', () => {
     expect(toolEnabled(defaultConfig(), 'codex')).toBe(true);
   });
 
+  it('reads the handoff ambiguity window, 15 minutes unless it says otherwise', () => {
+    expect(defaultConfig().handoff.ambiguityMinutes).toBe(15);
+    expect(parseConfig({ schema: 1, handoff: {} }).handoff.ambiguityMinutes).toBe(15);
+    expect(
+      parseConfig({ schema: 1, handoff: { ambiguityMinutes: 0 } }).handoff.ambiguityMinutes,
+    ).toBe(0);
+    expect(
+      parseConfig({ schema: 1, handoff: { ambiguityMinutes: 90 } }).handoff.ambiguityMinutes,
+    ).toBe(90);
+  });
+
   it('fills missing sections and ignores unknown keys', () => {
     expect(parseConfig({ schema: 1, later: true })).toEqual(defaultConfig());
   });
@@ -156,6 +167,10 @@ describe('config', () => {
     ['tools that are not an object', { schema: 1, tools: [] }],
     ['an unknown tool', { schema: 1, tools: { 'no-such-tool': { enabled: false } } }],
     ['a tool without enabled', { schema: 1, tools: { codex: {} } }],
+    ['handoff that is not an object', { schema: 1, handoff: [] }],
+    ['a negative ambiguity window', { schema: 1, handoff: { ambiguityMinutes: -1 } }],
+    ['a fractional ambiguity window', { schema: 1, handoff: { ambiguityMinutes: 1.5 } }],
+    ['a window over a day', { schema: 1, handoff: { ambiguityMinutes: 1441 } }],
   ])('refuses %s with a fix line', (_label, value) => {
     expect(() => parseConfig(value)).toThrow(ConfigError);
     try {
