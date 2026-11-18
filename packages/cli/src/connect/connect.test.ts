@@ -479,6 +479,25 @@ describe('a failure at any step puts everything back', () => {
     expect(failedMarker).toBeTypeOf('function');
   });
 
+  it('names the earlier backup when a second connect fails to put a file back', () => {
+    put(MCP(), ORIGINAL_MCP);
+    put(SETTINGS(), ORIGINAL_SETTINGS);
+    connect();
+    // The install moved; this run rewrites both files, and the second write and every put-back fail.
+    ctx = { ...ctx, paths: MOVED, fs: flaky('write', 2, { from: true }) };
+    let err: ConnectFailure | undefined;
+    try {
+      connect();
+    } catch (e) {
+      err = e as ConnectFailure;
+    }
+    const bad = err?.unrestored.find((u) => u.file === MCP());
+    expect(bad).toBeDefined();
+    expect(bad?.backup).not.toBeNull();
+    expect(read(bad?.backup ?? '')).toBe(ORIGINAL_MCP);
+    expect(tree(ctx.home.root).some((f) => f.endsWith('.failed.json'))).toBe(true);
+  });
+
   it('when a file changes between the plan and the write, leaves it alone', () => {
     put(MCP(), ORIGINAL_MCP);
     put(SETTINGS(), ORIGINAL_SETTINGS);

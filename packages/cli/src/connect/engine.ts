@@ -330,8 +330,11 @@ export function applyConnect(
       );
     } catch (err) {
       const { report, unrestored } = rollback(ctx, done, dirs);
-      for (const u of unrestored)
-        u.backup = backups.get(plan.files.find((f) => f.file === u.file)?.rel ?? '') ?? null;
+      for (const u of unrestored) {
+        const rel = plan.files.find((f) => f.file === u.file)?.rel ?? '';
+        // This run's backup, or the one an earlier connect made of the original.
+        u.backup = backups.get(rel) ?? old?.files.find((m) => m.rel === rel)?.backup ?? null;
+      }
       if (unrestored.length === 0) {
         for (const b of backups.values()) ctx.fs.remove(b);
         ctx.fs.rmdirIfEmpty(backupDir(ctx.home, key));

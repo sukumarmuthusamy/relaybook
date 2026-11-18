@@ -137,6 +137,8 @@ describe('relaybook doctor', () => {
       err: () => undefined,
       env: {
         RELAYBOOK_HOME: home.root,
+        CLAUDE_CONFIG_DIR: path.join(root, 'claude'),
+        CODEX_HOME: path.join(root, 'codex'),
         HOME: root,
         USERPROFILE: root,
         PATH: process.env['PATH'] ?? '',

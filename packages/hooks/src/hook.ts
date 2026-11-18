@@ -11,7 +11,7 @@
 // session start, and for the background sync that a stop starts.
 
 import { fileURLToPath } from 'node:url';
-import { HARD_LIMIT_MS, runHook } from './run.ts';
+import { HARD_LIMIT_MS, runHook, syncFailureCode } from './run.ts';
 import { isHookEvent, MAX_STDIN } from './input.ts';
 import { dataRoot, logCode } from './spool.ts';
 
@@ -53,8 +53,9 @@ async function backgroundSync(): Promise<void> {
       log: rt.log,
       projects: rt.projects,
     });
-  } catch {
-    logCode(root, 'sync', 'sync', 'error', Date.now());
+  } catch (err) {
+    const code = syncFailureCode(err);
+    if (code !== null) logCode(root, 'sync', 'sync', code, Date.now());
   }
 }
 

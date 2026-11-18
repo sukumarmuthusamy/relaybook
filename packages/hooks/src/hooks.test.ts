@@ -1,4 +1,5 @@
 import {
+  LockBusyError,
   OPEN,
   parseSpoolLine,
   SPOOL_MAX_BYTES as CORE_MAX,
@@ -22,7 +23,7 @@ import type { HookInput } from './input.ts';
 import { parseInput, SESSION_ID } from './input.ts';
 import type { Reason } from './reasons.ts';
 import { stopFor } from './reasons.ts';
-import { runHook, syncAfter } from './run.ts';
+import { runHook, syncAfter, syncFailureCode } from './run.ts';
 import {
   appendSpool,
   claimSync,
@@ -443,5 +444,13 @@ describe('the hook refuses to append to a spool file that is not a plain, sane f
       appendSpool(home, input, stop, NOW);
     }).toThrow();
     expect(existsSync(path.join(home, 'target.txt'))).toBe(false);
+  });
+});
+
+describe('what the background sync logs', () => {
+  it('says nothing when another sync holds the lock, and "error" for anything else', () => {
+    expect(syncFailureCode(new LockBusyError(null))).toBeNull();
+    expect(syncFailureCode(new Error('disk full'))).toBe('error');
+    expect(syncFailureCode('text')).toBe('error');
   });
 });

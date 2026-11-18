@@ -82,3 +82,12 @@ export async function runHook(
     return '';
   }
 }
+
+/**
+ * What to log when the background sync throws, or null for nothing. Another sync already
+ * holding the lock is the normal result of two hooks starting one together, not a problem
+ * for `doctor` to warn about.
+ */
+export function syncFailureCode(err: unknown): string | null {
+  return err instanceof Error && err.name === 'LockBusyError' ? null : 'error';
+}
