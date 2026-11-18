@@ -6,10 +6,11 @@
 // packet shows as "not available".
 
 import { execFile } from 'node:child_process';
-import { readFileSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { gitExecutable } from '../gitexe.ts';
+import { pathKey } from '../paths.ts';
 
 /** Runs git with these arguments in `cwd`. Resolves to its stdout, or null on any failure. */
 export type AsyncGit = (cwd: string, args: readonly string[]) => Promise<string | null>;
@@ -61,8 +62,17 @@ const RISKY_KEY =
 /** An include can bring in a file that isn't scanned, so a config with one isn't trusted. */
 const INCLUDE = /^\s*\[\s*include(?:if)?\b/im;
 
+interface RepoFiles {
+  /** The folder that holds `.git`: git's working tree unless a config moves it. */
+  top: string;
+  /** The git folder the first file belongs to; a relative `core.worktree` is relative to it. */
+  gitDir: string;
+  /** The config files, and whether each one must exist. */
+  files: { file: string; dir: string; required: boolean }[];
+}
+
 /** Where a repository's config files are, by reading `.git` upward from `cwd`. */
-function configFiles(cwd: string): string[] | null {
+function configFiles(cwd: string): RepoFiles | null {
   let dir = path.resolve(cwd);
   for (let i = 0; i < MAX_WALK; i++) {
     const dot = path.join(dir, '.git');
@@ -73,7 +83,14 @@ function configFiles(cwd: string): string[] | null {
       st = null;
     }
     if (st?.isDirectory() === true)
-      return [path.join(dot, 'config'), path.join(dot, 'config.worktree')];
+      return {
+        top: dir,
+        gitDir: dot,
+        files: [
+          { file: path.join(dot, 'config'), dir: dot, required: true },
+          { file: path.join(dot, 'config.worktree'), dir: dot, required: false },
+        ],
+      };
     if (st?.isFile() === true) {
       // A linked worktree or a submodule: `gitdir: <path>`, with the shared config one up.
       const m = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dot, 'utf8').slice(0, 4096));
@@ -86,7 +103,14 @@ function configFiles(cwd: string): string[] | null {
       } catch {
         // No commondir: the git folder holds the config itself.
       }
-      return [path.join(common, 'config'), path.join(gitDir, 'config.worktree')];
+      return {
+        top: dir,
+        gitDir,
+        files: [
+          { file: path.join(common, 'config'), dir: common, required: true },
+          { file: path.join(gitDir, 'config.worktree'), dir: gitDir, required: false },
+        ],
+      };
     }
     const up = path.dirname(dir);
     if (up === dir) return null;
@@ -95,27 +119,58 @@ function configFiles(cwd: string): string[] | null {
   return null;
 }
 
+/** `core.worktree` (and any other `worktree` key) in a config's text, as written. */
+function worktreeValues(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(/(?:^|[\s\]])worktree[ \t]*=[ \t]*([^\r\n]*)/gim)) {
+    let v = (m[1] ?? '').trim();
+    if (v.startsWith('"')) {
+      const end = v.indexOf('"', 1);
+      v = end === -1 ? v.slice(1) : v.slice(1, end);
+    } else {
+      v = v.replace(/[ \t]+[#;].*$/, '');
+    }
+    out.push(v);
+  }
+  return out;
+}
+
+const real = (p: string): string => {
+  try {
+    return pathKey(realpathSync.native(p));
+  } catch {
+    return pathKey(path.resolve(p));
+  }
+};
+
 /**
  * Why a repository's own config can't be trusted to run `git status` and `git log`, or
  * null when it can. A repository someone else made can define a clean filter that runs
- * whenever a modified file is compared. Its config is read as text; nothing is run.
- * A repository that can't be found or read, or a config that is too large, is "unsafe":
- * the packet then says git isn't available.
+ * whenever a modified file is compared, or move its working tree to another folder, whose
+ * file names would then be listed. Its config is read as text; nothing is run. It fails
+ * closed: a config that can't be found, isn't a plain file, can't be read or is too large
+ * is "unsafe", and the packet then says git isn't available.
  */
 export function repoConfigRisk(cwd: string): string | null {
   try {
-    const files = configFiles(cwd);
-    if (files === null) return 'no repository found';
-    for (const f of files) {
-      let text: string;
+    const repo = configFiles(cwd);
+    if (repo === null) return 'no repository found';
+    for (const { file, dir, required } of repo.files) {
+      let st;
       try {
-        if (statSync(f).size > MAX_CONFIG_BYTES) return 'config too large';
-        text = readFileSync(f, 'utf8');
-      } catch {
-        continue; // A missing config.worktree is normal.
+        st = lstatSync(file);
+      } catch (err) {
+        if (!required && (err as NodeJS.ErrnoException).code === 'ENOENT') continue; // Normal.
+        return 'config unreadable';
       }
+      // A link could lead anywhere, a folder or a pipe can't be read as a config.
+      if (!st.isFile()) return 'config is not a plain file';
+      if (st.size > MAX_CONFIG_BYTES) return 'config too large';
+      const text = readFileSync(file, 'utf8');
       if (INCLUDE.test(text)) return 'config includes another file';
       if (RISKY_KEY.test(text)) return 'config names a program to run';
+      for (const v of worktreeValues(text))
+        if (real(path.resolve(dir, v)) !== real(repo.top)) return 'config moves the working tree';
     }
     return null;
   } catch {

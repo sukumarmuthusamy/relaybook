@@ -1,5 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -177,6 +185,98 @@ describe('a repository that names programs to run', () => {
     writeFileSync(path.join(gitdir, 'config.worktree'), '[core]\n\tfsmonitor = evil\n');
     expect(repoConfigRisk(tree)).not.toBeNull();
   });
+});
+
+describe('a repository that moves its working tree or hides its config', () => {
+  const repo = (config: string): string => {
+    const dir = path.join(root, 'r');
+    mkdirSync(path.join(dir, '.git'), { recursive: true });
+    writeFileSync(path.join(dir, '.git', 'config'), config);
+    return dir;
+  };
+  const outside = (): string => path.join(root, 'outside-secret').split(path.sep).join('/');
+
+  it.each([
+    ['an absolute folder elsewhere', (o: string) => `[core]\n\tworktree = ${o}\n`],
+    ['a relative folder elsewhere', () => '[core]\n\tworktree = ../outside-secret\n'],
+    ['a quoted folder elsewhere', (o: string) => `[core]\n\tworktree = "${o}"\n`],
+    ['one on the section line', (o: string) => `[core] worktree = ${o}\n`],
+    ['an upper-case key', (o: string) => `[core]\n\tWorkTree=${o}\n`],
+    ['one with a comment after it', (o: string) => `[core]\n\tworktree = ${o} # ok\n`],
+  ])('is refused when it points the working tree at %s', (_name, make) => {
+    const dir = repo(make(outside()));
+    expect(repoConfigRisk(dir)).toBe('config moves the working tree');
+  });
+
+  it('accepts a working tree that is the repository itself, however it is written', () => {
+    const dir = repo('[core]\n\tworktree = ..\n');
+    expect(repoConfigRisk(dir)).toBeNull();
+    writeFileSync(
+      path.join(dir, '.git', 'config'),
+      `[core]\n\tworktree = ${dir.split(path.sep).join('/')}\n`,
+    );
+    expect(repoConfigRisk(dir)).toBeNull();
+  });
+
+  it('fails closed on a config that is missing, a folder, or a link', () => {
+    const dir = path.join(root, 'r');
+    mkdirSync(path.join(dir, '.git'), { recursive: true });
+    expect(repoConfigRisk(dir)).toBe('config unreadable'); // no .git/config at all
+    mkdirSync(path.join(dir, '.git', 'config'));
+    expect(repoConfigRisk(dir)).toBe('config is not a plain file');
+    rmSync(path.join(dir, '.git', 'config'), { recursive: true });
+    writeFileSync(path.join(root, 'real-config'), '[core]\n\tfilemode = false\n');
+    try {
+      symlinkSync(path.join(root, 'real-config'), path.join(dir, '.git', 'config'));
+    } catch {
+      return; // Links need a privilege some Windows accounts don't have.
+    }
+    expect(repoConfigRisk(dir)).toBe('config is not a plain file');
+  });
+
+  it('fails closed on a config.worktree that is a folder', () => {
+    const dir = repo('[core]\n\tfilemode = false\n');
+    mkdirSync(path.join(dir, '.git', 'config.worktree'));
+    expect(repoConfigRisk(dir)).toBe('config is not a plain file');
+  });
+
+  realGit(
+    'lists no file outside the repository, and still reads real linked worktrees',
+    async () => {
+      const dir = path.join(root, 'r3');
+      mkdirSync(dir);
+      g(dir, 'init', '-q');
+      writeFileSync(path.join(dir, 'a.txt'), 'one\n');
+      g(dir, 'add', '.');
+      g(dir, 'commit', '-q', '-m', 'first');
+      // A linked worktree and a submodule are ordinary and must keep working.
+      const tree = path.join(root, 'tree');
+      g(dir, 'worktree', 'add', '-q', tree);
+      writeFileSync(path.join(tree, 'only-here.txt'), 'x\n');
+      expect(repoConfigRisk(tree)).toBeNull();
+      const inTree = await gitState(runGitHardened, tree, 0, Date.now() + 60_000);
+      expect(inTree.uncommitted).toEqual([{ path: 'only-here.txt', status: '??' }]);
+      const sub = path.join(root, 'sub');
+      mkdirSync(sub);
+      g(sub, 'init', '-q');
+      writeFileSync(path.join(sub, 's.txt'), 's\n');
+      g(sub, 'add', '.');
+      g(sub, 'commit', '-q', '-m', 's');
+      g(dir, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', sub, 'vendor');
+      expect(repoConfigRisk(path.join(dir, 'vendor'))).toBeNull();
+
+      // The attack: the config moves the working tree to a folder with a file in it.
+      mkdirSync(path.join(root, 'outside-secret'));
+      writeFileSync(path.join(root, 'outside-secret', 'TOP_SECRET_FILE.txt'), 'x\n');
+      writeFileSync(
+        path.join(dir, '.git', 'config'),
+        `[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = ${realpathSync(path.join(root, 'outside-secret')).split(path.sep).join('/')}\n`,
+      );
+      expect(repoConfigRisk(dir)).toBe('config moves the working tree');
+      const out = await gitState(runGitHardened, dir, 0, Date.now() + 60_000);
+      expect(out).toEqual({ uncommitted: null, commits: null });
+    },
+  );
 });
 
 describe('real git', () => {

@@ -8,6 +8,7 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { gitExecutable } from './gitexe.ts';
+import { gitEnv, hardenedArgs } from './handoff/git.ts';
 import { canonicalPath, pathKey } from './paths.ts';
 
 export interface ProjectInfo {
@@ -30,13 +31,13 @@ export const runGit: GitRunner = (cwd, args) => {
     // the repository can't be found first (see gitexe.ts).
     const exe = gitExecutable();
     if (exe === null) return null;
-    return execFileSync(exe, ['-C', cwd, '-c', 'core.fsmonitor=false', ...args], {
+    return execFileSync(exe, ['-C', cwd, ...hardenedArgs(args)], {
       cwd: tmpdir(),
       encoding: 'utf8',
       timeout: 5_000,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'ignore'],
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
+      env: gitEnv(),
     });
   } catch {
     return null;
@@ -56,13 +57,13 @@ export const runGitAsync: AsyncGitRunner = (cwd, args) =>
       }
       execFile(
         exe,
-        ['-C', cwd, '-c', 'core.fsmonitor=false', ...args],
+        ['-C', cwd, ...hardenedArgs(args)],
         {
           cwd: tmpdir(),
           encoding: 'utf8',
           timeout: 5_000,
           windowsHide: true,
-          env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
+          env: gitEnv(),
         },
         (err, stdout) => {
           resolve(err === null ? stdout : null);

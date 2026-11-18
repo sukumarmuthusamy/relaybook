@@ -121,6 +121,31 @@ describe('projectOf with real git', () => {
     expect(projectOf(empty)).toMatchObject({ id: canonicalPath(empty), source: 'path' });
   });
 
+  it('ignores GIT_ variables in the caller environment', async () => {
+    const mk = (name: string, msg: string): string => {
+      const d = path.join(root, name);
+      mkdirSync(d);
+      git(d, 'init', '-q');
+      writeFileSync(path.join(d, 'f.txt'), msg);
+      git(d, 'add', 'f.txt');
+      git(d, 'commit', '-q', '-m', msg);
+      return d;
+    };
+    const one = mk('env-one', 'one');
+    const two = mk('env-two', 'two');
+    const want = projectOf(one);
+    const was = { dir: process.env['GIT_DIR'], count: process.env['GIT_CONFIG_COUNT'] };
+    process.env['GIT_DIR'] = path.join(two, '.git');
+    try {
+      expect(projectOf(one)).toEqual(want);
+      expect(await projectOfAsync(one)).toEqual(want);
+      expect(want.id).not.toBe(projectOf(two).id);
+    } finally {
+      if (was.dir === undefined) Reflect.deleteProperty(process.env, 'GIT_DIR');
+      else process.env['GIT_DIR'] = was.dir;
+    }
+  });
+
   it('uses the path for a folder that no longer exists', () => {
     const gone = path.join(root, 'gone', 'x');
     expect(projectOf(gone)).toEqual({ id: canonicalPath(gone), root: null, source: 'path' });
