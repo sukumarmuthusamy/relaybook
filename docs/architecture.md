@@ -125,7 +125,7 @@ The gates compare a hook run to a bare `node -e ""` started the same way, as p95
 | SessionStart, overhead        | at most 250 ms | at most 120 ms | reported only |
 | SessionStart, absolute        | at most 400 ms | at most 200 ms | reported only |
 
-`bench/hooks.ts` measures again once when a gate is missed, and keeps both sets of numbers in its output. The `hooks-timing` CI job runs it on all three systems and uploads the result. On the Windows machine this was built on, a `Stop` hook cost about 27 to 30 ms more than a bare Node start, and a `SessionStart` hook about 170 to 270 ms more in most runs. The session-start figure is the one that has not settled; the numbers and what they mean are in [the Windows session-start measurements](decisions/0005-hooks-spool-and-packet.md#windows-session-start-timing).
+`bench/hooks.ts` measures again once when a gate is missed, and keeps both sets of numbers in its output. The `hooks-timing` CI job runs it on all three systems and uploads the result. On the first CI run on this branch, session start cost 45 to 55 ms more than bare Node on Linux and 150 to 173 ms on Windows, inside the gates; a `Stop` that only spools a line cost 5 ms and 14 ms more. A `Stop` that also starts the background sync missed its gate on Linux and Windows, because starting a Node process is the cost. On the Windows laptop this was built on, session start costs about 214 ms more than bare Node at the median, and its p95 gate is met in some runs and not in others. The numbers and what they mean are in [the session-start timing](decisions/0005-hooks-spool-and-packet.md#windows-session-start-timing).
 
 ## Limits
 

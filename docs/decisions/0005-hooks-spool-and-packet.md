@@ -57,7 +57,35 @@ Options, none taken. Each needs a decision:
 3. **Raise the Windows numbers.** Any figure we pick would be a guess from one machine, which is what the provisional gate was meant to avoid. A GitHub-hosted Windows runner's numbers, from the `hooks-timing` job, would be a second data point.
 4. **Cut the work.** Remember the project id for a working folder, or leave `git status` out of the session-start packet, which would drop the "uncommitted files" line from it. Neither is a small change to behaviour, and the likely saving is on the order of 25 to 35 ms.
 
-The `hooks-timing` CI job records the same measurement on Linux, Windows and macOS on every change.
+### On the CI runners
+
+The `hooks-timing` CI job runs `bench/hooks.ts` on GitHub's Linux, Windows and macOS runners (Node 24.22.x, the same bundled hook, a store of 1,000 sessions). Its first run on this branch gave:
+
+| Measure (p95 over 50 runs, ms)              | Linux | Windows | macOS (reported) |
+| ------------------------------------------- | ----- | ------- | ---------------- |
+| Bare `node -e ""`                           | 25.1  | 54.3    | 32.7             |
+| Stop, spool one line: overhead              | 4.9   | 14.3    | -1.2             |
+| Session start, 25 in the project: overhead  | 45.4  | 172.7   | 25               |
+| Session start, 25 in the project: p95       | 70.5  | 227     | 57.7             |
+| Session start, all in the project: overhead | 55    | 149.7   | 32.1             |
+| Session start, all in the project: p95      | 80.1  | 204     | 64.8             |
+
+Session start meets its gates on the Linux and Windows runners, with room. The Windows runner starts Node in about half the time of the laptop (bare p95 54 ms against about 110), so the same hook costs about 150 to 175 ms there against about 215 on the laptop. This is one run on each system; the gate is judged the same way on every change from now on.
+
+### A stop that starts the background sync
+
+`bench/hooks.ts` also times a `Stop` hook that starts the background sync, with the one-per-three-seconds marker cleared before each run so every run starts one. It misses on two of the three runners, in both of its two measurements:
+
+| Median of a `Stop` hook, ms       | Linux | Windows | macOS |
+| --------------------------------- | ----- | ------- | ----- |
+| Spool one line                    | 27.2  | 58.7    | 29.2  |
+| Spool one line and start the sync | 51.3  | 130.2   | 32.6  |
+
+On Linux the overhead was 46.1 ms and then 54.5 ms against a gate of 30, and on Windows 236.2 ms and then 162.8 ms against a gate of 60 (its p95 was also over the 200 ms ceiling in the second run). The cost is starting a Node process, which is slow on Windows and costs about 24 ms on the Linux runner. It's paid by the first `Stop` after three quiet seconds, so at most once per turn. The spool-only hook meets its gate on all three systems.
+
+Choices, none taken: leave the row gated and the check red; report it without a gate; or have `Stop` write only the spool line and let the next sync take it. The last makes stop records reach the journal later, so a packet built right after a session can show `unknown (no stop record)` more often.
+
+The `hooks-timing` job records these measurements on every change.
 
 ## Consequences
 
