@@ -131,9 +131,11 @@ export function fileHistory(store: Store, file: string, options: FileOptions = {
   const commands: FileCommandRecord[] = [];
   const names = [...new Set([...paths].map(baseName))];
   const cmdRows = db.prepare(
-    "SELECT * FROM events WHERE tool = ? AND session = ? AND kind = 'command' ORDER BY seq",
+    "SELECT * FROM events WHERE tool = ? AND session = ? AND kind = 'command' ORDER BY at DESC, seq DESC",
   );
-  for (const s of sessions.values()) {
+  // The newest sessions first and each one's newest commands first, so a cap keeps the latest.
+  const newest = [...sessions.values()].sort((a, b) => b.lastAt - a.lastAt);
+  collect: for (const s of newest) {
     for (const r of cmdRows.all(s.tool, s.session)) {
       const e = eventFromRow(r);
       if (e?.kind !== 'command') continue;
@@ -146,7 +148,7 @@ export function fileHistory(store: Store, file: string, options: FileOptions = {
         exit: e.exit,
         isTest: e.isTest,
       });
-      if (commands.length >= MAX_FILE_ROWS) break;
+      if (commands.length >= MAX_FILE_ROWS) break collect;
     }
   }
   commands.sort((a, b) => b.at - a.at);

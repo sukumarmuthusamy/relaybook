@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { RelayEvent } from '../events.ts';
 import { Store } from '../store/store.ts';
 import { SessionBuilder } from '../test-support/events.ts';
-import { fileHistory, recentSessions } from './file.ts';
+import { fileHistory, MAX_FILE_ROWS, recentSessions } from './file.ts';
 import { allOf, anyOf, inFiles, MAX_TERMS, phrase, terms } from './query.ts';
 import { readPassage, RRF_K, search } from './search.ts';
 
@@ -372,5 +372,89 @@ describe('fileHistory', () => {
 
   it('lists recent sessions', () => {
     expect(recentSessions(store, 2).map((s) => s.session)).toEqual(['sess-c', 'sess-b']);
+  });
+});
+
+describe('a since window', () => {
+  it('gives the same results with and without the rowid bound, whatever order passages were added in', () => {
+    const d = mkdtempSync(path.join(tmpdir(), 'rb-since-'));
+    const s = Store.open(path.join(d, 'index.db'), { platform: 'linux' });
+    try {
+      // Sessions are indexed out of time order, so rowids don't follow time.
+      const days = [40, 3, 25, 0, 60, 12, 7, 33];
+      days.forEach((day, i) => {
+        const b = new SessionBuilder(`sess-${String(i)}`, {
+          project: 'proj-a',
+          at: T0 + day * DAY,
+        }).start();
+        for (let k = 0; k < 6; k++)
+          b.prompt(`common word number ${String(k)} item${String(i)}`)
+            .reply('ok')
+            .edit(`/work/a/f${String(i)}.ts`);
+        s.indexEvents(b.events);
+      });
+      for (const since of [
+        T0 - DAY,
+        T0 + DAY,
+        T0 + 10 * DAY,
+        T0 + 30 * DAY,
+        T0 + 59 * DAY,
+        T0 + 100 * DAY,
+      ]) {
+        for (const q of ['common', 'common item3', 'item6', 'nothing']) {
+          const o = { allProjects: true, since, limit: 50 };
+          const bounded = search(s, q, o);
+          // A cap of 0 turns the bound off: the window is always "too big".
+          const plain = search(s, q, { ...o, windowCap: 0 });
+          expect(bounded).toEqual(plain);
+          for (const h of bounded.hits) expect(h.lastAt).toBeGreaterThanOrEqual(since);
+        }
+      }
+      // The window really holds something and something is left out, so the above means it.
+      const some = search(s, 'common', { allProjects: true, since: T0 + 10 * DAY, limit: 50 });
+      expect(some.hits.length).toBeGreaterThan(0);
+      expect(some.hits.length).toBeLessThan(
+        search(s, 'common', { allProjects: true, limit: 50 }).hits.length,
+      );
+      expect(search(s, 'common', { allProjects: true, since: T0 + 1000 * DAY }).hits).toEqual([]);
+    } finally {
+      s.close();
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('fileHistory command cap', () => {
+  it('keeps the newest commands, across sessions, and never goes over the cap', () => {
+    const d = mkdtempSync(path.join(tmpdir(), 'rb-filecap-'));
+    const s = Store.open(path.join(d, 'index.db'), { platform: 'linux' });
+    try {
+      // Three sessions edit one file and run 120 commands each that name it.
+      const sessions = [0, 1, 2].map((i) => {
+        const b = new SessionBuilder(`cap-${String(i)}`, {
+          project: 'proj-a',
+          at: T0 + i * DAY,
+        }).start();
+        b.edit('/work/a/capped.ts');
+        for (let k = 0; k < 120; k++) b.cmd(`node capped.ts ${String(k)}`);
+        return b;
+      });
+      s.indexEvents(sessions.flatMap((b) => b.events));
+      const h = fileHistory(s, 'capped.ts', { platform: 'linux' });
+      expect(h.commands).toHaveLength(MAX_FILE_ROWS);
+      // Newest first, and the newest session's commands are all in: 120 of 200.
+      const times = h.commands.map((c) => c.at);
+      expect(times).toEqual([...times].sort((a, b) => b - a));
+      expect(h.commands.filter((c) => c.session === 'cap-2')).toHaveLength(120);
+      expect(h.commands.filter((c) => c.session === 'cap-1')).toHaveLength(80);
+      expect(h.commands.some((c) => c.session === 'cap-0')).toBe(false);
+      // Within a session, the last commands are the ones kept.
+      expect(h.commands.filter((c) => c.session === 'cap-1').map((c) => c.cmd)).toContain(
+        'node capped.ts 119',
+      );
+    } finally {
+      s.close();
+      rmSync(d, { recursive: true, force: true });
+    }
   });
 });

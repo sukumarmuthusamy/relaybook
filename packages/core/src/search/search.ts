@@ -34,6 +34,8 @@ export interface SearchOptions {
   /** Only passages that started at or before this time (ms): what was on record then. */
   asof?: number;
   limit?: number;
+  /** The largest `since` window given a rowid bound; WINDOW_CAP by default. */
+  windowCap?: number;
   /** The match size above which a lane ranks newest first; RANK_LIMIT by default. */
   rankLimit?: number;
   /** Marks around matched words in snippets. */
@@ -79,9 +81,42 @@ interface Filter {
   /** Conditions on the passages table, which need a join. */
   sql: string;
   params: SqlValue[];
+  /** True when a `since` window is set: its passages are the newest, so a scan goes newest first. */
+  newestFirst: boolean;
 }
 
-function filterOf(o: SearchOptions): Filter {
+/**
+ * A `since` window of at most this many passages gets a rowid bound (see sinceBound).
+ * Bigger windows hold most of the index, so a bound would save little.
+ */
+export const WINDOW_CAP = 100_000;
+
+/**
+ * The lowest rowid of a passage active since `since`, so a text match can start there
+ * instead of at the oldest passage: FTS5 returns matches by rowid and the join to
+ * `passages` runs for each one it looks at, so a common word that is mostly in old
+ * passages cost one join per old match. Every passage in the window has a rowid at or
+ * above its lowest, whatever order they were added in, so the bound never drops a
+ * result. Null when the window is big; the largest number when it is empty.
+ */
+function sinceBound(store: Store, since: number, cap: number): number | null {
+  const db = store.db;
+  const n = num(
+    db
+      .prepare(
+        'SELECT count(*) AS n FROM (SELECT 1 FROM passages INDEXED BY passages_last WHERE last_at >= ? LIMIT ?)',
+      )
+      .get(since, cap + 1)?.['n'],
+  );
+  if (n > cap) return null;
+  if (n === 0) return Number.MAX_SAFE_INTEGER;
+  const low = db
+    .prepare('SELECT min(rowid) AS m FROM passages INDEXED BY passages_last WHERE last_at >= ?')
+    .get(since)?.['m'];
+  return typeof low === 'number' ? low : null;
+}
+
+function filterOf(store: Store, o: SearchOptions): Filter {
   const parts: string[] = [];
   const params: SqlValue[] = [];
   const scope = o.allProjects !== true && o.project !== undefined ? scopeToken(o.project) : null;
@@ -92,12 +127,22 @@ function filterOf(o: SearchOptions): Filter {
   if (o.since !== undefined) {
     parts.push('p.last_at >= ?');
     params.push(o.since);
+    const low = sinceBound(store, o.since, o.windowCap ?? WINDOW_CAP);
+    if (low !== null) {
+      parts.push('passages_fts.rowid >= ?');
+      params.push(low);
+    }
   }
   if (o.asof !== undefined) {
     parts.push('p.first_at <= ?');
     params.push(o.asof);
   }
-  return { scope, sql: parts.map((p) => ` AND ${p}`).join(''), params };
+  return {
+    scope,
+    sql: parts.map((p) => ` AND ${p}`).join(''),
+    params,
+    newestFirst: o.since !== undefined,
+  };
 }
 
 /**
@@ -156,7 +201,7 @@ function countUpTo(store: Store, match: string, f: Filter, cap: number): number 
     f.sql === ''
       ? 'SELECT 1 FROM passages_fts WHERE passages_fts MATCH ? LIMIT ?'
       : 'SELECT 1 FROM passages_fts CROSS JOIN passages p ON p.rowid = passages_fts.rowid ' +
-        `WHERE passages_fts MATCH ?${f.sql} LIMIT ?`;
+        `WHERE passages_fts MATCH ?${f.sql}${f.newestFirst ? ' ORDER BY passages_fts.rowid DESC' : ''} LIMIT ?`;
   return num(
     store.db.prepare(`SELECT count(*) AS n FROM (${sql})`).get(match, ...f.params, cap)?.['n'],
   );
@@ -214,7 +259,7 @@ export function search(store: Store, text: string, options: SearchOptions = {}):
   const ts = terms(text);
   const limit = Math.min(Math.max(1, options.limit ?? DEFAULT_LIMIT), MAX_LIMIT);
   if (ts.length === 0) return { terms: ts, direct: false, missing: [], hits: [] };
-  const f = filterOf(options);
+  const f = filterOf(store, options);
   const stats = termStats(store, ts);
   const df = (t: string): number => stats.df.get(t) ?? 0;
   const inText = (q: string): string => ftsQuery('{body files}', q, f);
