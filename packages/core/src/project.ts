@@ -6,6 +6,8 @@
 // no longer exists, the project is its canonical path.
 
 import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { gitExecutable } from './gitexe.ts';
 import { canonicalPath, pathKey } from './paths.ts';
 
 export interface ProjectInfo {
@@ -24,8 +26,12 @@ export type GitRunner = (cwd: string, args: readonly string[]) => string | null;
  */
 export const runGit: GitRunner = (cwd, args) => {
   try {
-    return execFileSync('git', ['-c', 'core.fsmonitor=false', ...args], {
-      cwd,
+    // By absolute path and from a folder that isn't the repository: a program planted in
+    // the repository can't be found first (see gitexe.ts).
+    const exe = gitExecutable();
+    if (exe === null) return null;
+    return execFileSync(exe, ['-C', cwd, '-c', 'core.fsmonitor=false', ...args], {
+      cwd: tmpdir(),
       encoding: 'utf8',
       timeout: 5_000,
       windowsHide: true,
