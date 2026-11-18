@@ -65,6 +65,8 @@ export interface HandoffPacket {
     by: 'explicit' | 'newest';
     /** The last activity of the next candidate, when there is one. */
     nextAt: number | null;
+    /** Sessions left out of the choice because they may still be active (see skipActive). */
+    skippedActive: number;
   };
   /** The newest stop record, or null when there isn't one. */
   stop: StopInfo | null;

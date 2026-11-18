@@ -29,7 +29,7 @@ function packet(over: Partial<HandoffPacket> = {}): HandoffPacket {
     firstAt: NOW - 4 * 3_600_000,
     lastAt: NOW - 3 * 3_600_000,
     state: 'stopped',
-    chosen: { by: 'newest', nextAt: NOW - 6 * 3_600_000 },
+    chosen: { by: 'newest', nextAt: NOW - 6 * 3_600_000, skippedActive: 0 },
     stop: {
       reason: 'limit',
       detail: null,
@@ -95,7 +95,7 @@ describe('renderHandoff', () => {
     expect(live).toContain('may still be active');
     expect(live).not.toMatch(/stopped|ended/i);
     const explicit = renderHandoff(
-      packet({ chosen: { by: 'explicit', nextAt: null } }),
+      packet({ chosen: { by: 'explicit', nextAt: null, skippedActive: 0 } }),
       opts('terminal'),
     );
     expect(explicit).toContain('chosen with --session');

@@ -84,6 +84,13 @@ export interface HandoffOptions {
   projects?: ProjectResolver;
   liveReadCap?: number;
   ambiguityWindowMs?: number;
+  /**
+   * Leave sessions that may still be active out of the automatic choice. For a caller
+   * that can't say which session is asking, such as an MCP tool: the asking session is
+   * active and the newest, so choosing by recency would hand it its own packet. They're
+   * still listed, and an explicit `session` can take one.
+   */
+  skipActive?: boolean;
 }
 
 function num(v: SqlValue | undefined): number {
@@ -281,6 +288,7 @@ class Builder {
     c: Candidate,
     by: 'explicit' | 'newest',
     nextAt: number | null,
+    skippedActive: number,
   ): Promise<HandoffPacket> {
     const { row: r, live } = c;
     const liveEvents: readonly MaskedEvent[] = live?.events ?? [];
@@ -331,7 +339,7 @@ class Builder {
       firstAt,
       lastAt: c.lastAt,
       state: c.state,
-      chosen: { by, nextAt },
+      chosen: { by, nextAt, skippedActive },
       stop: c.stop,
       firstAsk: c.firstAsk === null ? null : oneLine(c.firstAsk, MAX_ASK),
       latestAsk: latestAsk === null ? null : oneLine(latestAsk, MAX_ASK),
@@ -393,27 +401,47 @@ const listed = (c: Candidate): HandoffCandidate => ({
  * Throws a HandoffError for an explicit session id that matches no session or several,
  * and a StoreError when there's no index.
  */
+function gather(b: Builder): Candidate[] {
+  const rows = b.projectSessions(b.currentProject()).slice(0, MAX_CANDIDATES);
+  const candidates: Candidate[] = [];
+  rows.forEach((r, i) => {
+    const c = b.candidate(r, i < LIVE_CANDIDATES);
+    if (c !== null) candidates.push(c);
+  });
+  return candidates.sort(order);
+}
+
+/** The candidates in this project, in the order a handoff would choose between them. */
+export function listHandoffCandidates(o: HandoffOptions): HandoffCandidate[] {
+  const store = Store.open(o.home.index, { readOnly: true });
+  try {
+    return gather(new Builder(o, store)).map(listed);
+  } finally {
+    store.close();
+  }
+}
+
 export async function buildHandoff(o: HandoffOptions): Promise<HandoffResult> {
   const store = Store.open(o.home.index, { readOnly: true });
   try {
     const b = new Builder(o, store);
     if (o.session !== undefined) return await explicit(b, o.session);
-    const rows = b.projectSessions(b.currentProject()).slice(0, MAX_CANDIDATES);
-    const candidates: Candidate[] = [];
-    rows.forEach((r, i) => {
-      const c = b.candidate(r, i < LIVE_CANDIDATES);
-      if (c !== null) candidates.push(c);
-    });
-    candidates.sort(order);
-    const [first, second] = candidates;
-    if (first === undefined) return { status: 'none', candidates: [] };
+    const candidates = gather(b);
+    const pool =
+      o.skipActive === true ? candidates.filter((c) => c.state !== 'may-be-active') : candidates;
+    const skipped = candidates.length - pool.length;
+    const [first, second] = pool;
+    if (first === undefined)
+      return skipped > 0
+        ? { status: 'ambiguous', candidates: candidates.map(listed) }
+        : { status: 'none', candidates: [] };
     const window = o.ambiguityWindowMs ?? AMBIGUITY_WINDOW_MS;
-    const active = candidates.filter((c) => c.state === 'may-be-active').length;
+    const active = pool.filter((c) => c.state === 'may-be-active').length;
     if ((second !== undefined && first.lastAt - second.lastAt <= window) || active > 1)
       return { status: 'ambiguous', candidates: candidates.map(listed) };
     return {
       status: 'chosen',
-      packet: await b.packet(first, 'newest', second?.lastAt ?? null),
+      packet: await b.packet(first, 'newest', second?.lastAt ?? null, skipped),
       candidates: candidates.map(listed),
     };
   } finally {
@@ -448,7 +476,7 @@ async function explicit(b: Builder, id: string): Promise<HandoffResult> {
     );
   return {
     status: 'chosen',
-    packet: await b.packet(only, 'explicit', null),
+    packet: await b.packet(only, 'explicit', null, 0),
     candidates: [listed(only)],
   };
 }

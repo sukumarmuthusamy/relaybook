@@ -16,17 +16,18 @@ function isFile(p: string): boolean {
 }
 
 /**
- * The git program on PATH, as an absolute path. Relative and empty PATH entries are
- * skipped. Null when git isn't found.
+ * A program on PATH, as an absolute path: `name` with `.exe` added on Windows. Relative
+ * and empty PATH entries are skipped. Null when it isn't found.
  */
-export function resolveGit(
+export function resolveProgram(
+  program: string,
   pathEnv: string | undefined = process.env['PATH'] ?? process.env['Path'],
   platform: NodeJS.Platform = process.platform,
   exists: (p: string) => boolean = isFile,
 ): string | null {
   if (pathEnv === undefined) return null;
   const win = platform === 'win32';
-  const name = win ? 'git.exe' : 'git';
+  const name = win ? `${program}.exe` : program;
   const p = win ? path.win32 : path.posix;
   for (const raw of pathEnv.split(win ? ';' : ':')) {
     const dir = raw.trim().replace(/^"(.*)"$/, '$1');
@@ -35,6 +36,15 @@ export function resolveGit(
     if (exists(full)) return full;
   }
   return null;
+}
+
+/** The git program on PATH, as an absolute path. Null when git isn't found. */
+export function resolveGit(
+  pathEnv?: string,
+  platform?: NodeJS.Platform,
+  exists?: (p: string) => boolean,
+): string | null {
+  return resolveProgram('git', pathEnv, platform, exists);
 }
 
 let cached: { key: string | undefined; exe: string | null } | undefined;

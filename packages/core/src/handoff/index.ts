@@ -4,6 +4,7 @@ export {
   AMBIGUITY_WINDOW_MS,
   buildHandoff,
   HandoffError,
+  listHandoffCandidates,
   LIVE_CANDIDATES,
   MAX_ASK,
   MAX_CANDIDATES,
@@ -45,3 +46,5 @@ export {
   renderCandidates,
   renderHandoff,
 } from './render.ts';
+export type { Produced, ProduceOptions } from './produce.ts';
+export { produceHandoff } from './produce.ts';

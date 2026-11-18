@@ -192,7 +192,7 @@ describe('choosing the session', () => {
     const r = await run([cc, codex]);
     const p = chosen(r);
     expect(p.from).toMatchObject({ tool: 'codex', session: ID_B, branch: 'main' });
-    expect(p.chosen).toEqual({ by: 'newest', nextAt: T0 + 10 * MIN });
+    expect(p.chosen).toEqual({ by: 'newest', nextAt: T0 + 10 * MIN, skippedActive: 0 });
     expect(p.firstAsk).toBe('add tests');
     expect(r.candidates.map((c) => c.session)).toEqual([ID_B, ID_A]);
   });
@@ -294,6 +294,34 @@ describe('choosing the session', () => {
   });
 });
 
+describe('a caller that cannot say which session is asking', () => {
+  it('leaves the sessions that may be active out of the choice, and says so', async () => {
+    const { cc, codex } = setup();
+    put('claude-code', ID_A, ['0 start', '1 prompt older work', '500 reply a']);
+    put('codex', ID_B, ['0 start', '1 prompt the asking session', '999 reply b']);
+    // By recency alone the newest session, the asking one, would hand itself over.
+    expect(chosen(await run([cc, codex])).from.session).toBe(ID_B);
+    const r = await run([cc, codex], { skipActive: true }, false);
+    const p = chosen(r);
+    expect(p.from.session).toBe(ID_A);
+    expect(p.chosen.skippedActive).toBe(1);
+    // The skipped one is still listed.
+    expect(r.candidates.map((c) => c.session)).toEqual([ID_B, ID_A]);
+  });
+
+  it('gives a list, not a packet, when every candidate may be active', async () => {
+    const { cc } = setup();
+    put('claude-code', ID_A, ['0 start', '1 prompt one', '999 reply a']);
+    const r = await run([cc], { skipActive: true });
+    expect(r.status).toBe('ambiguous');
+    expect(r.candidates.map((c) => c.state)).toEqual(['may-be-active']);
+    // An explicit session still works.
+    expect(chosen(await run([cc], { skipActive: true, session: ID_A }, false)).from.session).toBe(
+      ID_A,
+    );
+  });
+});
+
 describe('an explicit session', () => {
   it('takes a full id or a unique prefix, even when another is newer', async () => {
     const { cc, codex } = setup();
@@ -302,7 +330,7 @@ describe('an explicit session', () => {
     put('claude-code', ID_C, ['0 start', '1 prompt newest', '105 reply c']);
     const byFull = chosen(await run([cc, codex], { session: ID_A }));
     expect(byFull.from.session).toBe(ID_A);
-    expect(byFull.chosen).toEqual({ by: 'explicit', nextAt: null });
+    expect(byFull.chosen).toEqual({ by: 'explicit', nextAt: null, skippedActive: 0 });
     const byPrefix = chosen(await run([cc, codex], { session: ID_B.slice(0, 8) }, false));
     expect(byPrefix.from.session).toBe(ID_B);
   });

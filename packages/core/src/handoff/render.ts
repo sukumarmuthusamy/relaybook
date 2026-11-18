@@ -117,8 +117,12 @@ const TRIM: ((d: Detail) => void)[] = [
 
 function chosenLine(p: HandoffPacket): string {
   if (p.chosen.by === 'explicit') return 'chosen with --session';
-  if (p.chosen.nextAt === null) return 'the only session in this project';
-  return `newest in this project, the next one is ${formatSpan(p.lastAt - p.chosen.nextAt)} older`;
+  const left =
+    p.chosen.skippedActive > 0
+      ? `; ${String(p.chosen.skippedActive)} session(s) active in the last few minutes were left out, one may be this one`
+      : '';
+  if (p.chosen.nextAt === null) return `the only session in this project${left}`;
+  return `newest in this project, the next one is ${formatSpan(p.lastAt - p.chosen.nextAt)} older${left}`;
 }
 
 function stopLine(p: HandoffPacket): string {

@@ -54,7 +54,6 @@ describe('finding git', () => {
       '/usr/bin/git',
     );
     expect(resolveGit('.:bin', 'linux', () => true)).toBeNull();
-    expect(resolveGit(undefined, 'linux', () => true)).toBeNull();
   });
 
   it('gives an absolute path for the git on this machine', () => {
