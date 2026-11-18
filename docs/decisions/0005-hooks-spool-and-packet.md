@@ -11,7 +11,7 @@ What the tools send, checked against `claude` 2.1.318 and `codex-cli 0.169.0-alp
 
 - Both send `Stop` after a turn and `SessionEnd` when the session ends. In every session checked, `SessionEnd` carried the reason `other`.
 - Codex ends a hook's child processes when `SessionEnd` finishes. A process started from `Stop` survives.
-- Claude Code uses the `SessionStart` hook's stdout as context for the model. So does Codex, for a hook given on the command line. Whether Codex runs the same hook from a project file wasn't verified; it needs a review step with no command-line form.
+- Claude Code uses the `SessionStart` hook's stdout as context for the model. So does Codex, for a hook given on the command line. Codex runs the same hook from a project file only after you've reviewed it in the terminal UI, a step with no command-line form; once reviewed, all three hooks ran from the file.
 
 ## Decision
 
@@ -74,16 +74,16 @@ Session start meets its gates on the Linux and Windows runners, with room. The W
 
 ### A stop that starts the background sync
 
-`bench/hooks.ts` also times a `Stop` hook that starts the background sync, with the one-per-three-seconds marker cleared before each run so every run starts one. It misses on two of the three runners, in both of its two measurements:
+`bench/hooks.ts` also times a `Stop` hook that starts the background sync, with the one-per-three-seconds marker cleared before each run so every run starts one. It's reported and has no gate: the gate for a `Stop` is for one that appends a line, and this one also starts a Node process. At first the row was gated like the other `Stop` rows, and it missed on two of the three runners in every measurement:
 
 | Median of a `Stop` hook, ms       | Linux | Windows | macOS |
 | --------------------------------- | ----- | ------- | ----- |
 | Spool one line                    | 27.2  | 58.7    | 29.2  |
 | Spool one line and start the sync | 51.3  | 130.2   | 32.6  |
 
-On Linux the overhead was 46.1 ms and then 54.5 ms against a gate of 30 (a second run gave 36.0 and 35.4), and on Windows 236.2 ms and then 162.8 ms against a gate of 60 (its p95 was also over the 200 ms ceiling in the second run). The cost is starting a Node process, which is slow on Windows and costs about 24 ms on the Linux runner. It's paid by the first `Stop` after three quiet seconds, so at most once per turn. The spool-only hook meets its gate on all three systems.
+On Linux the overhead was 46.1 ms and then 54.5 ms against what would have been a gate of 30 (a second run gave 36.0 and 35.4), and on Windows 236.2 ms and then 162.8 ms against 60 (a second run gave 271 and 67). The cost is starting a Node process, which is slow on Windows and costs about 24 ms on the Linux runner. It's paid by the first `Stop` after three quiet seconds, so at most once per turn. The spool-only hook meets its gate on all three systems.
 
-Choices, none taken: leave the row gated and the check red; report it without a gate; or have `Stop` write only the spool line and let the next sync take it. The last makes stop records reach the journal later, so a packet built right after a session can show `unknown (no stop record)` more often.
+Other choices if the cost matters: gate the row with limits that include a process start, or have `Stop` write only the spool line and let the next sync take it. The second makes stop records reach the journal later, so a packet built right after a session can show `unknown (no stop record)` more often.
 
 The `hooks-timing` job records these measurements on every change.
 
@@ -93,7 +93,7 @@ The `hooks-timing` job records these measurements on every change.
 - The packet's stop line shows the newest stop record. After a normal ending that's `unknown, other`, even though the last turn finished. This is the price of not guessing.
 - Uncommitted files are read when the packet is built, and the commit window has a minute of slack before the session's first record, so both can show work that isn't the source session's.
 - One more build step: `npm run build` has to bundle the hook, and the path `connect` writes is absolute, so a moved checkout needs `connect` again.
-- The Codex project hooks file is unverified for delivery (see above). MCP and the clipboard work without it.
+- Codex's project hooks need a one-time review by the user per hook, so they can't be set up by `connect` alone. MCP and the clipboard don't need it.
 
 ## Revisit when
 

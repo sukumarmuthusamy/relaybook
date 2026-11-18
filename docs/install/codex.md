@@ -1,25 +1,27 @@
 # Using Relaybook with Codex
 
-This covers Codex reading and writing a Relaybook handoff: the MCP tool `relay_handoff`, the clipboard route, and the hooks. It was checked with `codex exec` from `codex-cli 0.169.0-alpha.11.1` (the version bundled with the Windows app 26.1111.2228.0) on Windows 11. **The Codex desktop app was not tested.** Linux and macOS are covered by the test suite only.
+This covers Codex reading and writing a Relaybook handoff: the MCP tool `relay_handoff`, the clipboard route, and the hooks. It was checked with `codex exec` and the terminal UI from `codex-cli 0.169.0-alpha.11.1` (the version bundled with the Windows app 26.1111.2228.0) on Windows 11. **The Codex desktop app was not tested.** Linux and macOS are covered by the test suite only.
 
 You need Node 24.15 or later and a built checkout. See the first section of [install/claude-code.md](claude-code.md).
 
 ## What works, and what we checked
 
-| Route                                  | Status                                                                                                                                                     |
-| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Codex sessions in the index            | Checked. `relaybook sync` reads Codex's rollout files, plain and zstd, and `search` and `handoff` use them.                                                |
-| `relay_handoff` through MCP            | Checked with `codex exec` in a trusted project. The model called it and got the packet, fenced.                                                            |
-| `relaybook handoff --copy`             | Checked on Windows. It works without hooks or trust, for any tool.                                                                                         |
-| Session-start hook, written to a file  | **Not checked.** In four `codex exec` sessions in a trusted project, none of the hooks in `.codex/hooks.json` ran. We think they weren't reviewed (below). |
-| Session-start hook, as a `-c` override | Checked earlier: Codex passed the hook's output to the model as extra context. That was a one-run override, not the project file.                          |
-| The desktop app                        | Not tested at all.                                                                                                                                         |
+| Route                                  | Status                                                                                                                                                                                                                             |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Codex sessions in the index            | Checked. `relaybook sync` reads Codex's rollout files, plain and zstd, and `search` and `handoff` use them.                                                                                                                        |
+| `relay_handoff` through MCP            | Checked with `codex exec` in a trusted project. The model called it and got the packet, fenced.                                                                                                                                    |
+| `relaybook handoff --copy`             | Checked on Windows. It works without hooks or trust, for any tool.                                                                                                                                                                 |
+| Session-start hook, written to a file  | Checked after a review. With the three hooks in `.codex/hooks.json` reviewed in the terminal UI, one `codex exec` ran all three, with no bypass flag, and the model quoted the packet. Before the review none of them ran (below). |
+| Session-start hook, as a `-c` override | Checked earlier: Codex passed the hook's output to the model as extra context. That was a one-run override, not the project file.                                                                                                  |
+| The desktop app                        | Not tested at all.                                                                                                                                                                                                                 |
 
 ## Trust, and the hook review
 
 Codex loads a project's `.codex/hooks.json` and `.codex/config.toml` only when you've told it to trust the project. Trust is stored in your own `~/.codex/config.toml`, so Relaybook doesn't set it. Accept the trust prompt when Codex asks, or run `codex exec --trust` once in the folder.
 
-Hooks need a second step: Codex's documentation says you review a hook (the `/hooks` screen in the terminal UI) before it runs, and keeps a hash of what you approved. There's no command-line way to do that review. `codex exec` has a `--dangerously-bypass-hook-trust` flag for automation that has vetted its hooks. We didn't use it for the project-file check, so we can't say whether the file is read and run once reviewed. If you try it, `relaybook doctor` and `logs/hook.jsonl` in the data folder show whether the hook ran.
+Hooks need a second step. You review each hook in Codex's terminal UI (`/hooks`), and Codex saves a hash of what you approved in your own `~/.codex/config.toml`, one `[hooks.state...]` entry per hook, keyed by the hooks file's path. There's no command-line way to do the review. Until it's done, a trusted project's hooks don't run: in four `codex exec` sessions with a trusted project and unreviewed hooks, none ran. `codex exec` also has a `--dangerously-bypass-hook-trust` flag for automation that has vetted its hooks; we didn't use it.
+
+What we saw after the review: `SessionStart`, `Stop` and `SessionEnd` each ran from the project file, exit 0, and Codex stored the `SessionStart` output in the session as `hooks.additional_context`. The interactive session's `SessionEnd` ran too. We didn't test what happens when you edit the hooks file afterwards, so re-run `/hooks` after any change, and after `connect` changes the file.
 
 ## Connect a project
 
@@ -39,7 +41,7 @@ command = 'node'
 args = ['/path/to/relaybook/packages/cli/dist/bin.js', 'mcp']
 ```
 
-In a trusted project, Codex starts that server and offers `relay_handoff` and the search tools.
+In a trusted project, Codex starts that server and offers `relay_handoff` and the search tools. This one doesn't need a hook review.
 
 ## Without the hooks
 
