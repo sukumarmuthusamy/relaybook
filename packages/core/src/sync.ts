@@ -30,6 +30,8 @@ import type { Logger } from './log.ts';
 import type { Masker } from './mask/masker.ts';
 import { Tombstones } from './offrecord.ts';
 import { ProjectResolver } from './project.ts';
+import type { SpoolReport } from './spool.ts';
+import { ingestSpool } from './spool.ts';
 import { deleteIndex, Store } from './store/store.ts';
 
 export interface ToolReport {
@@ -51,6 +53,8 @@ export interface ToolReport {
 
 export interface SyncReport {
   tools: Record<string, ToolReport>;
+  /** What hooks left in the spool, and what became of it. */
+  spool: SpoolReport;
   /** Events the index took from the journal before the sync, after one that stopped early. */
   caughtUp: number;
   ms: number;
@@ -244,12 +248,21 @@ export function sync(o: SyncOptions): SyncReport {
           }
         }
       }
+      // After the transcripts, so the session a stop line names is in the index by now.
+      const spool = ingestSpool({
+        home: o.home,
+        store,
+        masker: o.masker,
+        tombstones,
+        log: o.log,
+        now: (o.now ?? Date.now)(),
+      });
       saveCursors(o.home.cursors, cursors);
       store.setMeta(META_LAST_SYNC, String((o.now ?? Date.now)()));
       store.setMeta(META_CLEAN, '1');
       const ms = Math.round(performance.now() - started);
       o.log.info('sync.done', { ms, caughtUp });
-      return { tools, caughtUp, ms };
+      return { tools, spool, caughtUp, ms };
     } finally {
       store.close();
     }

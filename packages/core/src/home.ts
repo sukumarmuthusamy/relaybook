@@ -14,6 +14,8 @@ export interface Home {
   logs: string;
   lock: string;
   tombstones: string;
+  /** Where hooks leave one line per stop, until a sync moves them into the journal. */
+  spool: string;
 }
 
 export class HomeError extends Error {
@@ -36,6 +38,7 @@ export function homeAt(root: string): Home {
     logs: join('logs'),
     lock: join('lock'),
     tombstones: join('tombstones.jsonl'),
+    spool: join('spool'),
   };
 }
 
