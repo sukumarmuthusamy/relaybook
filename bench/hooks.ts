@@ -13,7 +13,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { cpus, setPriority, tmpdir } from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { claudeCodeAdapter } from '@relaybook/adapters';
@@ -356,6 +356,120 @@ function run(args: {
   return rows;
 }
 
+/** Share of the machine's CPU time that was not idle over `ms`, from the OS's own counters. */
+function busyPercent(ms: number): number {
+  const read = (): { idle: number; total: number } => {
+    let idle = 0;
+    let total = 0;
+    for (const c of cpus()) {
+      idle += c.times.idle;
+      total += c.times.user + c.times.nice + c.times.sys + c.times.idle + c.times.irq;
+    }
+    return { idle, total };
+  };
+  const a = read();
+  spawnSync(process.execPath, ['-e', `setTimeout(()=>{},${String(ms)})`], { windowsHide: true });
+  const b = read();
+  const total = b.total - a.total;
+  return total <= 0 ? 0 : round((100 * (total - (b.idle - a.idle))) / total);
+}
+
+export interface PairedBlock {
+  block: number;
+  /** Machine busy share (percent) over half a second just before the block. */
+  busyBefore: number;
+  bareP95: number;
+  hookP95: number;
+  /** The gate's number: hook p95 minus bare p95, within this block. */
+  overheadP95: number;
+  /** Per pair (hook minus the bare run made right before or after it). */
+  pairedP50: number;
+  pairedP95: number;
+}
+
+/**
+ * Session start against bare node, run in pairs (a bare run and a hook run back to back, the
+ * order alternating) in several blocks. The gate's own number is computed per block, so the
+ * spread between blocks shows what scheduling noise does to it; the paired differences are
+ * less sensitive to a slow patch of the machine than two separate p95s.
+ */
+function paired(args: {
+  runs: number;
+  blocks: number;
+  sessions: number;
+  events: number;
+  dir: string;
+}): {
+  store: string;
+  blocks: PairedBlock[];
+}[] {
+  const out: { store: string; blocks: PairedBlock[] }[] = [];
+  for (const [label, projectSessions] of [
+    ['25 in the project', 25],
+    ['all in the project', args.sessions],
+  ] as const) {
+    const f = build(
+      path.join(args.dir, `paired-${String(projectSessions)}`),
+      args.sessions,
+      args.events,
+      projectSessions,
+    );
+    const hookEnv = envFor(f.root, { RELAYBOOK_HOOK_SYNC: '0' });
+    const bareEnv = envFor(path.join(args.dir, 'bare'), {});
+    const stdin = call('SessionStart', f.work, { source: 'startup' });
+    const once = (argv: string[], env: NodeJS.ProcessEnv, input: string): number => {
+      const t0 = performance.now();
+      spawnSync(process.execPath, argv, {
+        env,
+        input,
+        encoding: 'utf8',
+        windowsHide: true,
+        maxBuffer: 1 << 20,
+      });
+      return performance.now() - t0;
+    };
+    assertIsolated(hookEnv);
+    assertIsolated(bareEnv);
+    once([HOOK, 'claude-code', 'SessionStart'], hookEnv, stdin); // warm-up
+    const blocks: PairedBlock[] = [];
+    for (let b = 0; b < args.blocks; b++) {
+      const busyBefore = busyPercent(500);
+      const bare: number[] = [];
+      const hook: number[] = [];
+      const diff: number[] = [];
+      for (let i = 0; i < args.runs; i++) {
+        let x: number;
+        let y: number;
+        if (i % 2 === 0) {
+          x = once(['-e', ''], bareEnv, '');
+          y = once([HOOK, 'claude-code', 'SessionStart'], hookEnv, stdin);
+        } else {
+          y = once([HOOK, 'claude-code', 'SessionStart'], hookEnv, stdin);
+          x = once(['-e', ''], bareEnv, '');
+        }
+        bare.push(x);
+        hook.push(y);
+        diff.push(y - x);
+      }
+      const s = (v: number[]): number[] => [...v].sort((p, q) => p - q);
+      const sb = s(bare);
+      const sh = s(hook);
+      const sd = s(diff);
+      blocks.push({
+        block: b + 1,
+        busyBefore,
+        bareP95: round(percentile(sb, 95)),
+        hookP95: round(percentile(sh, 95)),
+        overheadP95: round(percentile(sh, 95) - percentile(sb, 95)),
+        pairedP50: round(percentile(sd, 50)),
+        pairedP95: round(percentile(sd, 95)),
+      });
+    }
+    out.push({ store: label, blocks });
+  }
+  return out;
+}
+
 function main(): number {
   const { values } = parseArgs({
     options: {
@@ -368,6 +482,9 @@ function main(): number {
       'start-only': { type: 'boolean', default: false },
       unbundled: { type: 'boolean', default: false },
       'report-only': { type: 'boolean', default: false },
+      paired: { type: 'boolean', default: false },
+      blocks: { type: 'string', default: '6' },
+      priority: { type: 'string' },
     },
   });
   if (!existsSync(HOOK)) throw new Error('Build first: npm run build');
@@ -383,6 +500,44 @@ function main(): number {
     dir,
     startOnly: values['start-only'],
   };
+  if (values.priority !== undefined) setPriority(Number(values.priority));
+  if (values.paired) {
+    mkdirSync(path.join(dir, 'bare'), { recursive: true });
+    const res = paired({
+      runs: args.runs,
+      blocks: Number(values.blocks),
+      sessions: args.sessions,
+      events: args.events,
+      dir,
+    });
+    const report = {
+      platform: process.platform,
+      node: process.version,
+      bundled: !UNBUNDLED,
+      mode: 'paired',
+      priority: values.priority ?? null,
+      runsPerBlock: args.runs,
+      sessions: args.sessions,
+      stores: res,
+    };
+    if (values.out !== undefined)
+      writeFileSync(
+        values.out,
+        `${JSON.stringify(report, null, 2)}
+`,
+      );
+    for (const r of res) {
+      process.stdout.write(`${r.store}
+`);
+      for (const b of r.blocks)
+        process.stdout.write(
+          `  block ${String(b.block)}  busy ${String(b.busyBefore).padStart(5)}%  bare p95 ${String(b.bareP95).padStart(6)}  hook p95 ${String(b.hookP95).padStart(6)}  gate number +${String(b.overheadP95).padStart(6)}  paired p50 +${String(b.pairedP50)} p95 +${String(b.pairedP95)}
+`,
+        );
+    }
+    if (!values.keep) cleanUp(dir);
+    return 0;
+  }
   let rows = run(args);
   if (rows.some((r) => r.ok === false)) {
     process.stderr.write('a gate was missed; measuring once more\n');
