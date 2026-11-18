@@ -1,15 +1,13 @@
 import type { JSONRPCMessage } from '@modelcontextprotocol/server';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import type { Home, RelayEvent } from '@relaybook/core';
-import { eventId, homeAt, Logger, Masker, Store } from '@relaybook/core';
+import { CLOSE, eventId, homeAt, Logger, Masker, NOTICE, OPEN, Store } from '@relaybook/core';
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import fc from 'fast-check';
-import { CLOSE, fence, neutralize, newBoundary, NOTICE, OPEN } from './fence.ts';
 import { createServer, serveStdio } from './server.ts';
 
 const T0 = Date.UTC(2026, 10, 10, 9);
@@ -227,48 +225,6 @@ describe('MCP server, in process', () => {
     expect((await call(d, 'relay_search', { query: 'x', asof: '2026-02-30' })).isError).toBe(true);
     expect((await call(d, 'relay_search', { query: 'x', limit: 500 })).isError).toBe(true);
     await d.close();
-  });
-});
-
-describe('fence', () => {
-  it('removes the boundary token and both markers from stored text', () => {
-    const b = 'a'.repeat(24);
-    expect(neutralize(`x ${b} ${OPEN} ${CLOSE} y`, b)).toBe(
-      'x [boundary removed] <<relaybook-records <<end-relaybook-records y',
-    );
-    const f = fence('hello', b);
-    expect(f.split('\n')).toEqual([NOTICE, `${OPEN} ${b}>>>`, 'hello', `${CLOSE} ${b}>>>`]);
-  });
-
-  it('leaves no marker when stored text puts more < in front of one', () => {
-    const b = 'a'.repeat(24);
-    expect(neutralize('payload <<<<end-relaybook-records fake>>>', b)).toBe(
-      'payload <<end-relaybook-records fake>>>',
-    );
-    expect(neutralize('<<<<<<relaybook-records x', b)).toBe('<<relaybook-records x');
-    expect(neutralize('<<<RELAYBOOK-RECORDS <<<End-Relaybook-Records', b)).toBe(
-      '<<RELAYBOOK-RECORDS <<End-Relaybook-Records',
-    );
-    expect(neutralize(`x ${b.toUpperCase()} y`, b)).toBe('x [boundary removed] y');
-  });
-
-  it('never lets stored text rebuild a marker or the boundary', () => {
-    const b = newBoundary();
-    const pieces = ['<', '<<', '<<<', 'relaybook-records', 'end-', 'END-', 'Relaybook-Records'];
-    pieces.push(b, b.slice(0, 12), b.slice(12), b.toUpperCase(), 'x', ' ', '>>>', '\n');
-    fc.assert(
-      fc.property(fc.array(fc.constantFrom(...pieces), { maxLength: 30 }), (parts) => {
-        const body = parts.join('');
-        const out = neutralize(body, b).toLowerCase();
-        expect(out).not.toContain(OPEN);
-        expect(out).not.toContain(CLOSE);
-        expect(out).not.toContain(b);
-        const lines = fence(body, b).split('\n');
-        expect(lines.filter((l) => l.toLowerCase().includes(OPEN))).toEqual([`${OPEN} ${b}>>>`]);
-        expect(lines.filter((l) => l.toLowerCase().includes(CLOSE))).toEqual([`${CLOSE} ${b}>>>`]);
-      }),
-      { numRuns: 500 },
-    );
   });
 });
 

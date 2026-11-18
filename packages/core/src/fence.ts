@@ -1,10 +1,11 @@
 // Fencing stored text before it goes to a model.
 //
-// Everything Relaybook returns over MCP is quoted from past sessions, so a model must
-// read it as data. Each response puts it between two boundary lines that carry a
-// random token, new for every response. Stored text can't close the fence early: the
-// token is unguessable, and any copy of it, or of the boundary markers, is replaced.
-// This lowers the risk of prompt injection from stored text; it doesn't remove it.
+// Everything Relaybook hands a model (MCP results, a handoff packet printed by a hook
+// or copied to the clipboard) is quoted from past sessions, so the model must read it
+// as data. Each response puts it between two boundary lines that carry a random token,
+// new for every response. Stored text can't close the fence early: the token is
+// unguessable, and any copy of it, or of the boundary markers, is replaced. This lowers
+// the risk of prompt injection from stored text; it doesn't remove it.
 
 import { randomBytes } from 'node:crypto';
 

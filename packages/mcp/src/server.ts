@@ -10,6 +10,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import type { Readable, Writable } from 'node:stream';
 import type { Home, Logger, Masker } from '@relaybook/core';
 import {
+  fence,
   fileHistory,
   parseTime,
   readPassage,
@@ -20,7 +21,7 @@ import {
   VERSION,
 } from '@relaybook/core';
 import * as z from 'zod';
-import { fence } from './fence.ts';
+
 import { renderFile, renderPassage, renderSearch } from './render.ts';
 
 export interface McpOptions {
