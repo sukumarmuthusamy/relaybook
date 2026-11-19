@@ -33,6 +33,12 @@ export interface StopInfo {
   /** Where the reason came from, such as `hook:SessionEnd`. Null when nothing said. */
   source: string | null;
   at: number;
+  /**
+   * Set only when this is a SessionEnd with reason `other` and the stop before it, after the
+   * newest prompt, was a normal end of a turn (Stop `done`). It never names a cause: a
+   * SessionEnd `other` says nothing about why the session ended.
+   */
+  afterNormalTurn?: true;
 }
 
 export interface FileTouched {

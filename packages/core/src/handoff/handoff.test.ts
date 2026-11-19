@@ -134,6 +134,26 @@ function lineAdapter(tool: Tool, dir: string): Adapter {
               source: 'hook:StopFailure',
             });
             break;
+          case 'done':
+            events.push({
+              ...base,
+              kind: 'stop',
+              reason: 'done',
+              detail: null,
+              resetsAt: null,
+              source: 'hook:Stop',
+            });
+            break;
+          case 'ended':
+            events.push({
+              ...base,
+              kind: 'stop',
+              reason: 'unknown',
+              detail: rest === '' ? 'other' : rest,
+              resetsAt: null,
+              source: 'hook:SessionEnd',
+            });
+            break;
           default:
             bad++;
         }
@@ -235,6 +255,50 @@ describe('choosing the session', () => {
     // More work after the stop record: not stopped any more.
     append('claude-code', ID_A, ['992 prompt more']);
     expect(chosen(await run([cc])).state).toBe('idle');
+  });
+
+  describe('a session end after a turn that ended normally', () => {
+    const stopOf = async (lines: string[]) => {
+      const { cc } = setup();
+      put('claude-code', ID_A, lines);
+      return chosen(await run([cc])).stop;
+    };
+
+    it('is marked when the stop before it, after the newest prompt, is a normal end', async () => {
+      const stop = await stopOf(['0 start', '1 prompt one', '10 reply a', '11 done', '12 ended']);
+      expect(stop).toMatchObject({
+        source: 'hook:SessionEnd',
+        detail: 'other',
+        afterNormalTurn: true,
+      });
+    });
+
+    it('is left as it is when the turn did not end normally before it', async () => {
+      // No stop before the session end.
+      expect(await stopOf(['0 start', '1 prompt one', '12 ended'])).not.toHaveProperty(
+        'afterNormalTurn',
+      );
+      // A prompt came after the normal end, so the last turn never finished.
+      expect(
+        await stopOf(['0 start', '1 prompt one', '11 done', '12 prompt two', '13 ended']),
+      ).not.toHaveProperty('afterNormalTurn');
+      // The stop before it was a limit, not a normal end.
+      expect(await stopOf(['0 start', '1 prompt one', '11 stop', '12 ended'])).not.toHaveProperty(
+        'afterNormalTurn',
+      );
+    });
+
+    it('is left as it is for any session end reason but other', async () => {
+      expect(
+        await stopOf(['0 start', '1 prompt one', '11 done', '12 ended clear']),
+      ).not.toHaveProperty('afterNormalTurn');
+    });
+
+    it('is not added to a plain stop', async () => {
+      const plain = await stopOf(['0 start', '1 prompt one', '11 done']);
+      expect(plain).toMatchObject({ reason: 'done', source: 'hook:Stop' });
+      expect(plain).not.toHaveProperty('afterNormalTurn');
+    });
   });
 
   it('reports no candidate for a project with no other session', async () => {

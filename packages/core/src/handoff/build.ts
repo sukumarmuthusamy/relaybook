@@ -239,6 +239,48 @@ class Builder {
     return row === undefined ? null : eventFromRow(row);
   }
 
+  /**
+   * Marks a SessionEnd `other` that came right after a normal end of a turn. Only that case:
+   * the newest stop is SessionEnd `other`, and the stop before it in the session, made after
+   * the newest prompt, is a Stop hook `done`. Anything else stays as it is.
+   */
+  private withNormalTurn(
+    stop: StopInfo | null,
+    r: SessionRow,
+    live: readonly MaskedEvent[],
+  ): StopInfo | null {
+    if (stop?.reason !== 'unknown' || stop.detail !== 'other' || stop.source !== 'hook:SessionEnd')
+      return stop;
+    const stops: { at: number; reason: StopReason; source: string | null }[] = [];
+    const rows = this.store.db
+      .prepare(
+        "SELECT * FROM events WHERE tool = ? AND session = ? AND kind = 'stop' ORDER BY at DESC, seq DESC LIMIT 4",
+      )
+      .all(r.tool, r.session);
+    for (const row of rows.reverse()) {
+      const e = eventFromRow(row);
+      if (e?.kind === 'stop') stops.push({ at: e.at, reason: e.reason, source: e.source });
+    }
+    const promptRow = this.store.db
+      .prepare(
+        "SELECT MAX(at) AS at FROM events WHERE tool = ? AND session = ? AND kind = 'prompt'",
+      )
+      .get(r.tool, r.session);
+    let promptAt = nnum(promptRow?.['at']);
+    for (const e of live) {
+      if (e.kind === 'stop') stops.push({ at: e.at, reason: e.reason, source: e.source });
+      else if (e.kind === 'prompt') promptAt = Math.max(promptAt ?? e.at, e.at);
+    }
+    stops.sort((a, b) => a.at - b.at); // stable: records that share a time keep their order
+    const newest = stops.at(-1);
+    const before = stops.at(-2);
+    if (newest?.at !== stop.at || newest.source !== stop.source || before === undefined)
+      return stop;
+    if (before.reason !== 'done' || before.source !== 'hook:Stop') return stop;
+    if (promptAt !== null && before.at <= promptAt) return stop;
+    return { ...stop, afterNormalTurn: true };
+  }
+
   private firstPrompt(r: SessionRow): string | null {
     const row = this.store.db
       .prepare(
@@ -358,7 +400,7 @@ class Builder {
       lastAt: c.lastAt,
       state: c.state,
       chosen: { by, nextAt, skippedActive },
-      stop: c.stop,
+      stop: this.withNormalTurn(c.stop, r, liveEvents),
       firstAsk: c.firstAsk === null ? null : oneLine(c.firstAsk, MAX_ASK),
       latestAsk: latestAsk === null ? null : oneLine(latestAsk, MAX_ASK),
       files: [...files.values()].sort((a, b) => b.lastAt - a.lastAt || (a.path < b.path ? -1 : 1)),

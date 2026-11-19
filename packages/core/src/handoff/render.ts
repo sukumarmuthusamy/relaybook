@@ -140,6 +140,8 @@ function chosenLine(p: HandoffPacket): string {
 function stopLine(p: HandoffPacket): string {
   const s = p.stop;
   if (s === null) return 'Stop reason: unknown (no stop record)';
+  if (s.afterNormalTurn === true)
+    return 'Stop reason: last turn ended normally (Stop hook), then the session ended (reason: other)';
   const parts = [`Stop reason: ${s.reason}`];
   if (s.resetsAt !== null) parts.push(`resets ${formatTime(s.resetsAt)}`);
   if (s.detail !== null && s.detail !== '') parts.push(oneLine(s.detail, 80));

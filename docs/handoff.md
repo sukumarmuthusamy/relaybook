@@ -16,7 +16,7 @@ Files edited (2): calc.test.js, calc.js
 Commits in this window (2): 6de0dbe add div, ba1d1df initial calc
 ```
 
-That's real output from a short Claude Code session in a scratch repository, with the folder name shortened. The session ended normally. Claude Code's `SessionEnd` hook gave the reason as `other`, which says nothing about why it ended, so the stop line says `unknown`.
+That's real output from a short Claude Code session in a scratch repository, with the folder name shortened. The session ended normally. Claude Code's `SessionEnd` hook gave the reason as `other`, which says nothing about why it ended, so the stop line says `unknown`. The capture was taken before the wording described under [Stop reasons](#stop-reasons) existed; a session with a normal turn before its end now gets that wording instead.
 
 ## What's in a packet
 
@@ -83,7 +83,7 @@ A stop reason comes from a hook, from a field the tool documents, or it's `unkno
 | `SessionEnd`, Codex               | `unknown`. Codex's end hook has only ever sent `other`.                                                     |
 | Neither, such as a killed process | No stop record. The packet says `unknown (no stop record)`.                                                 |
 
-The packet shows the newest stop record. A session that finished a turn and then ended with reason `other` therefore shows `unknown, other`, even though its last turn completed normally. Relaybook doesn't turn a hook firing into a guess about a limit, an error or a person leaving. `StopFailure` and most `SessionEnd` reasons come from Claude Code's documentation; only `other` and `Stop` have been seen firing. Codex's `rate_limits` field never held a limit in anything we saw, so it isn't read.
+The packet shows the newest stop record. One case is worded more precisely. When the newest record is a `SessionEnd` with reason `other`, and the stop before it in that session, made after the newest prompt, is a `Stop` `done`, the line reads "last turn ended normally (Stop hook), then the session ended (reason: other)". That says what the two records show and nothing more: `other` still says nothing about why the session ended. Every other case keeps its own line, such as `unknown, other, from hook:SessionEnd` for a session end with no normal turn before it. Relaybook doesn't turn a hook firing into a guess about a limit, an error or a person leaving. `StopFailure` and most `SessionEnd` reasons come from Claude Code's documentation; only `other` and `Stop` have been seen firing. Codex's `rate_limits` field never held a limit in anything we saw, so it isn't read.
 
 ## What gets delivered, and how it's protected
 

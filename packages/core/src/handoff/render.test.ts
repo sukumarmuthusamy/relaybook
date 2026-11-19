@@ -87,6 +87,28 @@ describe('renderHandoff', () => {
     expect(t).not.toContain(OPEN);
   });
 
+  it('says the last turn ended normally only when the packet marks it', () => {
+    const end = {
+      reason: 'unknown' as const,
+      detail: 'other',
+      resetsAt: null,
+      source: 'hook:SessionEnd',
+      at: NOW - 3 * 3_600_000,
+    };
+    const marked = renderHandoff(
+      packet({ stop: { ...end, afterNormalTurn: true } }),
+      opts('terminal'),
+    );
+    expect(marked).toContain(
+      'Stop reason: last turn ended normally (Stop hook), then the session ended (reason: other)',
+    );
+    expect(marked).not.toContain('unknown, other');
+    // Without the mark the line is what it was.
+    const plain = renderHandoff(packet({ stop: end }), opts('terminal'));
+    expect(plain).toContain('Stop reason: unknown, other, from hook:SessionEnd');
+    expect(plain).not.toContain('ended normally');
+  });
+
   it('never says a session ended unless a stop record says so', () => {
     const idle = renderHandoff(packet({ state: 'idle', stop: null }), opts('terminal'));
     expect(idle).toContain('idle, no stop record');
