@@ -34,7 +34,7 @@ import path from 'node:path';
 import { parse, usageError } from './args.ts';
 import type { Output } from './commands.ts';
 import type { Context } from './context.ts';
-import { currentProject } from './context.ts';
+import { reviewProject } from './context.ts';
 import { plural, when } from './format.ts';
 import { CliError, EXIT, printable } from './io.ts';
 
@@ -72,11 +72,24 @@ function asCliError(err: unknown): never {
   throw err;
 }
 
+/** The project of a review command; refuses, writing and reading nothing, when git can't say. */
+function projectOf(ctx: Context): string {
+  const project = reviewProject(ctx);
+  if (project === null)
+    throw new CliError(
+      'review.project',
+      'Git did not identify this repository in time, or its config is not safe to read, so no review was read or written.',
+      'Run the command again. If it keeps failing, run `relaybook doctor`.',
+      EXIT.error,
+    );
+  return project;
+}
+
 function envOf(ctx: Context): ReviewEnv {
   return {
     home: ctx.home,
     masker: ctx.masker,
-    project: currentProject(ctx),
+    project: projectOf(ctx),
     now: () => ctx.io.now(),
   };
 }

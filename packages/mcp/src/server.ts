@@ -37,6 +37,11 @@ export interface McpOptions {
   log: Logger;
   /** The current project as the index stores it (masked), or null without one. */
   project: () => string | null;
+  /**
+   * The project for the review tools, when that needs more care than `project`: null when it
+   * can't be told (see `reviewProject` in the CLI). Left out, `project` is used.
+   */
+  reviewProject?: () => string | null;
   /** What relay_handoff needs beyond the index: the live read, the folder and the projects. */
   handoff?: {
     adapters: () => Adapter[];

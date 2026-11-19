@@ -78,6 +78,8 @@ interface ToolResult {
 async function connect(
   options: {
     project?: string | null;
+    /** What the review tools use for the project, when it differs from `project`. */
+    reviewProject?: string | null;
     client?: string;
     reviewLock?: { waitMs?: number; pollMs?: number };
   } = {},
@@ -88,6 +90,9 @@ async function connect(
     masker,
     log,
     project: () => (options.project === undefined ? PROJECT : options.project),
+    ...(options.reviewProject === undefined
+      ? {}
+      : { reviewProject: () => options.reviewProject ?? null }),
     now: () => T0 + 5_000,
     ...(options.reviewLock === undefined ? {} : { reviewLock: options.reviewLock }),
   });
@@ -189,6 +194,32 @@ describe('relay_review_status', () => {
     expect(r.isError).toBe(true);
     expect(textOf(r)).toContain('does not know a project');
     await none.close();
+  });
+
+  it('uses the review project when there is one, and files nothing when it is unknown', async () => {
+    await seed();
+    // The review tools ask for their own project: null (git gave no answer) is "unknown",
+    // even though the general project is known. Nothing is read and nothing is written.
+    const c = await connect({ reviewProject: null });
+    for (const name of ['relay_review_status', 'relay_review_submit'] as const) {
+      const args =
+        name === 'relay_review_status'
+          ? {}
+          : {
+              review_id: RID,
+              reviewer: 'codex',
+              findings: [{ severity: 'high', text: 'must not be filed' }],
+            };
+      const r = await call(c, name, args);
+      expect(r.isError, name).toBe(true);
+      expect(textOf(r), name).toContain('does not know a project');
+    }
+    await c.close();
+    expect(readReviewLog(reviewLogFile(home, PROJECT), PROJECT).byFid.size).toBe(0);
+    // With the project given, the same call works.
+    const ok = await connect({ reviewProject: PROJECT });
+    expect(textOf(await call(ok, 'relay_review_status', {}))).toContain('No open review findings');
+    await ok.close();
   });
 
   it('lists open findings with their ids, severity counts and the reviews that hold them', async () => {

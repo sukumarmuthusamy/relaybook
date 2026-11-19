@@ -1,15 +1,19 @@
 // Shared setup for commands: the data folder, config, masker, log and project.
 
 import { claudeCodeAdapter, claudeRoot, codexAdapter, codexRoot } from '@relaybook/adapters';
-import type { Adapter, Config, Home } from '@relaybook/core';
+import type { Adapter, Config, GitRunner, Home } from '@relaybook/core';
 import {
   ConfigError,
+  gitExecutable,
   HomeError,
+  insideGitCheckout,
   loadConfig,
   Logger,
   Masker,
   ProjectResolver,
   resolveHome,
+  REVIEW_GIT_TIMEOUT_MS,
+  syncGitRunner,
   toolEnabled,
 } from '@relaybook/core';
 import { homedir } from 'node:os';
@@ -66,4 +70,22 @@ export function createContext(io: Io): Context {
  */
 export function currentProject(ctx: Context): string {
   return ctx.masker.mask(ctx.projects.resolve(ctx.io.cwd).id);
+}
+
+/**
+ * The project for review commands, or null when it can't be told. A review is filed under
+ * the project's id, which is a commit when git answers and a path when it doesn't, so a lookup
+ * that fell back to the path because git ran out of time (or because the repository's config
+ * is not safe to ask) must not be used: it would file the record where later lookups, which
+ * do get the commit, never look. It is null for a folder in a git checkout that git gave no
+ * answer for. The lookup is made afresh each time and given the longer review time limit.
+ */
+export function reviewProject(
+  ctx: Context,
+  git: GitRunner = syncGitRunner(REVIEW_GIT_TIMEOUT_MS),
+  hasGit: boolean = gitExecutable() !== null,
+): string | null {
+  const info = new ProjectResolver(git, null).resolve(ctx.io.cwd);
+  if (hasGit && info.root === null && insideGitCheckout(ctx.io.cwd)) return null;
+  return ctx.masker.mask(info.id);
 }

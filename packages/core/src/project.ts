@@ -5,10 +5,12 @@
 // wins, with the hash as a tie-break. Without git, without commits, or when the folder
 // no longer exists, the project is its canonical path.
 
-import { execFile, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { gitExecutable } from './gitexe.ts';
-import { gitEnv, hardenedArgs } from './handoff/git.ts';
+import { gitEnv, gitRunner, hardenedArgs, repoConfigRisk } from './handoff/git.ts';
 import { canonicalPath, pathKey } from './paths.ts';
 
 export interface ProjectInfo {
@@ -22,57 +24,42 @@ export interface ProjectInfo {
 export type GitRunner = (cwd: string, args: readonly string[]) => string | null;
 
 /**
- * Runs git read-only in `cwd`. The file system monitor is turned off, and
- * optional locks aren't taken, so reading a repository never changes it.
+ * Git read-only in `cwd`, with the time limit given. The file system monitor is turned off,
+ * and optional locks aren't taken, so reading a repository never changes it. A repository
+ * whose own config names a program, includes another file or moves the working tree is not
+ * asked at all (the same check every other git call here makes), so what it says about
+ * where the project's top folder is can't be taken as true.
  */
-export const runGit: GitRunner = (cwd, args) => {
-  try {
-    // By absolute path and from a folder that isn't the repository: a program planted in
-    // the repository can't be found first (see gitexe.ts).
-    const exe = gitExecutable();
-    if (exe === null) return null;
-    return execFileSync(exe, ['-C', cwd, ...hardenedArgs(args)], {
-      cwd: tmpdir(),
-      encoding: 'utf8',
-      timeout: 5_000,
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'ignore'],
-      env: gitEnv(),
-    });
-  } catch {
-    return null;
-  }
-};
+export const syncGitRunner =
+  (timeoutMs: number): GitRunner =>
+  (cwd, args) => {
+    try {
+      // By absolute path and from a folder that isn't the repository: a program planted in
+      // the repository can't be found first (see gitexe.ts).
+      const exe = gitExecutable();
+      if (exe === null || repoConfigRisk(cwd) !== null) return null;
+      return execFileSync(exe, ['-C', cwd, ...hardenedArgs(args)], {
+        cwd: tmpdir(),
+        encoding: 'utf8',
+        timeout: timeoutMs,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        env: gitEnv(),
+      });
+    } catch {
+      return null;
+    }
+  };
+
+/** The time limit of a project lookup. */
+export const PROJECT_GIT_TIMEOUT_MS = 5_000;
+
+export const runGit: GitRunner = syncGitRunner(PROJECT_GIT_TIMEOUT_MS);
 
 export type AsyncGitRunner = (cwd: string, args: readonly string[]) => Promise<string | null>;
 
-/** `runGit`, without blocking: the same program, folder, environment and limits. */
-export const runGitAsync: AsyncGitRunner = (cwd, args) =>
-  new Promise((resolve) => {
-    try {
-      const exe = gitExecutable();
-      if (exe === null) {
-        resolve(null);
-        return;
-      }
-      execFile(
-        exe,
-        ['-C', cwd, ...hardenedArgs(args)],
-        {
-          cwd: tmpdir(),
-          encoding: 'utf8',
-          timeout: 5_000,
-          windowsHide: true,
-          env: gitEnv(),
-        },
-        (err, stdout) => {
-          resolve(err === null ? stdout : null);
-        },
-      );
-    } catch {
-      resolve(null);
-    }
-  });
+/** `runGit`, without blocking: the same program, folder, environment, checks and limits. */
+export const runGitAsync: AsyncGitRunner = gitRunner(PROJECT_GIT_TIMEOUT_MS);
 
 const HASH = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 
@@ -99,6 +86,20 @@ function fromGit(dir: string, topOut: string | null, rootsOut: string | null): P
   const first = rootsOut === null ? null : oldestRoot(rootsOut);
   if (first === null) return { id: root, root, source: 'path' };
   return { id: first, root, source: 'git' };
+}
+
+/**
+ * Whether `cwd` is inside a git checkout, going by a `.git` entry in it or above it, without
+ * running anything. Used to tell "not a repository" from "a repository git did not answer for".
+ */
+export function insideGitCheckout(cwd: string): boolean {
+  let dir = canonicalPath(cwd);
+  for (;;) {
+    if (existsSync(path.join(dir, '.git'))) return true;
+    const up = path.dirname(dir);
+    if (up === dir) return false;
+    dir = up;
+  }
 }
 
 export function projectOf(cwd: string, git: GitRunner = runGit): ProjectInfo {

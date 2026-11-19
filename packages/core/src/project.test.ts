@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -168,5 +168,67 @@ describe('projectOf with real git', () => {
     const r = new ProjectResolver();
     await r.prime(sub);
     expect(r.resolve(sub)).toEqual(projectOf(sub));
+  });
+});
+
+describe('a repository whose config is not safe to ask', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'rb-project-hostile-'));
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+  const env = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'Test',
+    GIT_AUTHOR_EMAIL: 'test@example.invalid',
+    GIT_COMMITTER_NAME: 'Test',
+    GIT_COMMITTER_EMAIL: 'test@example.invalid',
+  };
+  const git = (cwd: string, ...args: string[]): string =>
+    execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=', ...args], {
+      cwd,
+      env,
+      encoding: 'utf8',
+    }).trim();
+  /** A path with forward slashes, which git config reads on every system. */
+  const fwd = (p: string): string => p.split(path.sep).join('/');
+  const make = (name: string, extraConfig: string): string => {
+    const repo = path.join(root, name);
+    mkdirSync(repo);
+    git(repo, 'init', '-q');
+    writeFileSync(path.join(repo, 'a.txt'), 'x');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-q', '-m', 'first');
+    appendFileSync(path.join(repo, '.git', 'config'), extraConfig);
+    return repo;
+  };
+
+  it('is not asked where its top folder is when its config moves the working tree', async () => {
+    const outside = path.join(root, 'outside');
+    mkdirSync(outside);
+    const repo = make('moves', `[core]\n\tworktree = ${fwd(outside)}\n`);
+    // Asked, git would answer with the folder outside the repository.
+    expect(projectOf(repo)).toEqual({ id: canonicalPath(repo), root: null, source: 'path' });
+    expect(await projectOfAsync(repo)).toEqual({
+      id: canonicalPath(repo),
+      root: null,
+      source: 'path',
+    });
+    expect(new ProjectResolver().resolve(repo).root).toBeNull();
+  });
+
+  it('is not asked when its config includes another file or names a program', async () => {
+    for (const [name, text] of [
+      ['includes', `[include]\n\tpath = ${fwd(path.join(root, 'other.cfg'))}\n`],
+      ['program', '[core]\n\tfsmonitor = some-program\n'],
+    ] as const) {
+      const repo = make(name, text);
+      expect(projectOf(repo).source, name).toBe('path');
+      expect((await projectOfAsync(repo)).source, name).toBe('path');
+    }
+  });
+
+  it('is still identified by its first commit when its config is ordinary', () => {
+    const repo = make('ordinary', '[user]\n\tname = Someone\n');
+    expect(projectOf(repo)).toMatchObject({ source: 'git' });
   });
 });

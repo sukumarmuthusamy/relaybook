@@ -167,10 +167,10 @@ export function registerReviewTools(server: McpServer, o: McpOptions): void {
 
   /** The review log of the current project, or the answer to give when there isn't one. */
   const logOf = (): { file: string; project: string } | CallToolResult => {
-    const project = o.project();
+    const project = (o.reviewProject ?? o.project)();
     if (project === null)
       return failure(
-        'Relaybook does not know a project for this folder. Start the tool inside the repository that is being reviewed.',
+        'Relaybook does not know a project for this folder, or git did not answer in time. Start the tool inside the repository that is being reviewed.',
       );
     return { file: reviewLogFile(o.home, project), project };
   };
