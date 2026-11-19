@@ -1,6 +1,6 @@
 # 0005. Hooks, the spool and the handoff packet
 
-- Status: provisional
+- Status: accepted (2026-11-18)
 - Date: 2026-11-17
 
 ## Context
@@ -50,7 +50,7 @@ What this shows:
 - **There's no margin for the tail.** A median of 214 ms leaves 36 ms for the gap between the median and the p95, and the gap is usually larger. The 400 ms ceiling is harder: bare Node alone is about 100 ms here, so the hook's median run is about 315 ms.
 - **Where the time goes.** A one-off trace of a single run, which isn't part of this repository, put the largest share in one round of four concurrent `git` processes (the project id, the repository's first commit, `git status` and the recent log). The git calls are already started together and overlap the loading of the bundle. Fewer of them would help by a few tens of milliseconds, not by enough to settle the gate.
 
-Options, none taken. Each needs a decision:
+These were the options. The first was taken (see the end of this section):
 
 1. **Keep the gate and report that Windows misses it.** The hook still can't block a session, and the extra time is about a fifth of a second at the start of a session.
 2. **Change what's gated.** For example the median of the paired differences, which is stable here at about 214 ms, with the p95 reported and not gated. This changes the approved rule.
@@ -87,10 +87,17 @@ Other choices if the cost matters: gate the row with limits that include a proce
 
 The `hooks-timing` job records these measurements on every change.
 
+## Decisions of 2026-11-18
+
+- **The Windows session-start gates stay as approved**: 250 ms over bare Node and 400 ms in all, at p95. They are judged on the hosted Windows runner, which meets them. The laptop this was built on misses them in most blocks, and that remains an unresolved local limitation: it is reported here and is not claimed as passed. Option 1 above is the decision; options 2 to 4 are not taken.
+- **The stop that starts the background sync stays report-only.** The gates that stay mandatory are the ones for a `Stop` and a `SessionEnd` that only append a spool line.
+- **A session end after a normal turn gets a more precise line.** When the newest stop is a `SessionEnd` with reason `other` and the stop before it, after the newest prompt, is a `Stop` `done`, the packet says the last turn ended normally and then the session ended. Every other case keeps its line, and no cause is inferred.
+- **Codex.** The CLI integration and the project hook file are verified, after a review in the terminal UI. The desktop app is not tested, and nothing here claims it works.
+
 ## Consequences
 
 - Stop records arrive at the next sync, not at the moment of the stop. A packet built before then reads the unsynced transcript, which doesn't hold stop records, so a session that just ended can show `unknown (no stop record)` for a moment.
-- The packet's stop line shows the newest stop record. After a normal ending that's `unknown, other`, even though the last turn finished. This is the price of not guessing.
+- The packet's stop line shows the newest stop record. After a normal turn followed by a session end `other` it says so in those words. A session end `other` with no normal turn before it still reads `unknown, other`. This is the price of not guessing.
 - Uncommitted files are read when the packet is built, and the commit window has a minute of slack before the session's first record, so both can show work that isn't the source session's.
 - One more build step: `npm run build` has to bundle the hook, and the path `connect` writes is absolute, so a moved checkout needs `connect` again.
 - Codex's project hooks need a one-time review by the user per hook, so they can't be set up by `connect` alone. MCP and the clipboard don't need it.

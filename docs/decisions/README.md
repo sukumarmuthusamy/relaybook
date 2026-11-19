@@ -2,13 +2,13 @@
 
 Short records of technical decisions that are expensive to reverse. Each one says what was decided, why, what it costs, and what would make us revisit it.
 
-| ADR                                     | Title                              | Status      |
-| --------------------------------------- | ---------------------------------- | ----------- |
-| [0001](0001-sqlite.md)                  | SQLite driver for the search index | Accepted    |
-| [0002](0002-node-version.md)            | Node.js 24 as the minimum version  | Accepted    |
-| [0003](0003-event-model-and-journal.md) | Event model and journal            | Accepted    |
-| [0004](0004-masking.md)                 | Masking, version 1                 | Accepted    |
-| [0005](0005-hooks-spool-and-packet.md)  | Hooks, the spool and the packet    | Provisional |
+| ADR                                     | Title                              | Status   |
+| --------------------------------------- | ---------------------------------- | -------- |
+| [0001](0001-sqlite.md)                  | SQLite driver for the search index | Accepted |
+| [0002](0002-node-version.md)            | Node.js 24 as the minimum version  | Accepted |
+| [0003](0003-event-model-and-journal.md) | Event model and journal            | Accepted |
+| [0004](0004-masking.md)                 | Masking, version 1                 | Accepted |
+| [0005](0005-hooks-spool-and-packet.md)  | Hooks, the spool and the packet    | Accepted |
 
 ## Template
 
