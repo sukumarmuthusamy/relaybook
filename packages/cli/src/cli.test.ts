@@ -148,6 +148,8 @@ describe('relaybook, in process', () => {
       'connect backups',
       'connect claude-code',
       'connect codex',
+      'rules',
+      'rules writes',
     ]);
   });
 

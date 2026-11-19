@@ -26,6 +26,7 @@ import { CONNECT_TOOLS } from './connect/command.ts';
 import { checkConnection, checkHookLog, checkRestores, checkSpool } from './connect/status.ts';
 import type { Context } from './context.ts';
 import type { Output } from './commands.ts';
+import { checkRules, checkRulesWrites } from './rules/status.ts';
 import { EXIT, styleFor } from './io.ts';
 
 export type Level = 'ok' | 'warn' | 'fail';
@@ -423,6 +424,7 @@ export function runDoctor(ctx: Context, platform: NodeJS.Platform = process.plat
   // Which tools are connected in the folder doctor was run from: only Relaybook's own entries are read.
   const project = ctx.projects.resolve(ctx.io.cwd).root ?? canonicalPath(ctx.io.cwd);
   for (const tool of CONNECT_TOOLS) checks.push(checkConnection(tool, project));
+  checks.push(checkRules(ctx), checkRulesWrites(home));
   const s = styleFor(ctx.io);
   const mark = { ok: s.green('ok  '), warn: s.yellow('warn'), fail: s.red('FAIL') };
   const text: string[] = [];

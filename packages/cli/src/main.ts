@@ -21,6 +21,7 @@ import { parseAsof, parseSince } from './format.ts';
 import type { Io } from './io.ts';
 import { CliError, EXIT, processIo } from './io.ts';
 import { runReviewCommand } from './review.ts';
+import { runRulesCommand } from './rules/command.ts';
 
 export { EXIT } from './io.ts';
 export type { Io } from './io.ts';
@@ -51,6 +52,8 @@ Commands:
   disconnect <tool>    Take those entries out again. Shows the changes; --write applies.
   review <command>     Ask another tool to review this branch, and handle its findings:
                        request, list, show, import, resolve, dismiss. See review --help.
+  rules <command>      Keep one set of project rules in step with each tool's rules file:
+                       init, sync, diff, check. See rules --help.
   status              What's stored, the last sync, and recent errors.
   doctor               Check the setup. Prints a fix line for each problem.
   mcp                  Start the MCP server on stdin and stdout.
@@ -191,6 +194,9 @@ export async function main(
       case 'review': {
         const out = await runReviewCommand(createContext(io), rest);
         return print(io, out, json);
+      }
+      case 'rules': {
+        return print(io, runRulesCommand(createContext(io), rest), json);
       }
       case 'mcp': {
         const { values } = parse(rest, {});
