@@ -7,7 +7,9 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -128,9 +130,12 @@ describe('review request', () => {
     expect(r.code).toBe(EXIT.ok);
     const rid = /Review (r[0-9A-Z]{8}) requested for codex\./.exec(r.out)?.[1] ?? '';
     expect(rid).not.toBe('');
-    const brief = path.join(repo, '.relaybook', 'local', `REVIEW-${rid}.md`);
+    // The brief is reported at its real path: a temporary folder can sit behind a symlink
+    // (macOS /var is /private/var) or have a short name (Windows RUNNER~1).
+    const brief = path.join(realpathSync.native(repo), '.relaybook', 'local', `REVIEW-${rid}.md`);
     expect(r.out).toContain(`Brief: ${brief}`);
     expect(existsSync(brief)).toBe(true);
+    expect(realpathSync.native(brief)).toBe(brief);
     expect(r.out).toContain(`relay_review_status with review_id "${rid}"`);
     expect(r.out).toContain('relaybook review import');
     // With no index there are no sessions, and the brief says so.
@@ -138,6 +143,29 @@ describe('review request', () => {
     expect(g(repo, 'status', '--porcelain').trim()).toBe('');
     expect(r.err).toBe('');
   });
+
+  realGit(
+    'run from a symlinked path, writes the brief at the real path and git ignores it',
+    async () => {
+      const link = path.join(root, 'linked-repo');
+      symlinkSync(repo, link, 'junction');
+      const r = await run(['review', 'request', '--to', 'codex', '--json'], { cwd: link });
+      expect(r.code, r.err + r.out).toBe(EXIT.ok);
+      const out = json(r);
+      const real = realpathSync.native(repo);
+      const brief = String(out['briefPath']);
+      // The reported path is the real one, under the real repository, not under the link.
+      expect(path.dirname(brief)).toBe(path.join(real, '.relaybook', 'local'));
+      expect(brief.startsWith(link)).toBe(false);
+      expect(existsSync(brief)).toBe(true);
+      // Git sees nothing in either folder, and the folder holds only the brief and its .gitignore.
+      expect(g(repo, 'status', '--porcelain').trim()).toBe('');
+      expect(readdirSync(path.join(repo, '.relaybook', 'local')).sort()).toEqual([
+        '.gitignore',
+        path.basename(brief),
+      ]);
+    },
+  );
 
   realGit('prints a json result with the facts it recorded', async () => {
     const r = await run(['review', 'request', '--json']);
