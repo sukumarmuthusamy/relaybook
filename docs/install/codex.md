@@ -29,6 +29,8 @@ What we saw after the review: `SessionStart`, `Stop` and `SessionEnd` each ran f
 node /path/to/relaybook/packages/cli/dist/bin.js connect codex --write
 ```
 
+`connect codex` ends with the same reminder in its output: the hooks were checked with the Codex CLI and not with the desktop app, and you run `/hooks` in Codex again after `connect` or `disconnect` changes the hooks file.
+
 That writes `.codex/hooks.json` with `SessionStart`, `Stop` and `SessionEnd` hooks, each running `node "<checkout>/packages/hooks/dist/bundle/hook.js" codex <event>` with a `timeout` of 5, 3 and 2 seconds. It has the same safety rules as the Claude Code install: it prints first, keeps other keys, backs up, undoes with `disconnect codex --write`, and doesn't write outside the project.
 
 On Windows a hook path that contains `"`, `%`, `!`, `$` or a backtick is refused, because we don't know which shell Codex uses to run it. Control characters are refused everywhere.

@@ -73,8 +73,9 @@ function afterNotes(tool: ConnectTool, plan: Plan): string[] {
   const lines = [
     'Codex runs project hooks only after you trust this project and review the hooks in Codex.',
     `Hooks added: ${EVENTS[tool].join(', ')}.`,
-    'The project hook file is written to the format in Codex’s documentation; it has not been',
-    'checked against a trusted project yet. `relaybook handoff --copy` works without any of this.',
+    'Checked with the Codex CLI: after the review, the hooks in this file ran. The Codex desktop app',
+    'was not tested. Run /hooks in Codex again whenever connect changes this file, since an edited',
+    'hook must be reviewed again. `relaybook handoff --copy` works without any of this.',
   ];
   if (plan.snippet !== null)
     lines.push(

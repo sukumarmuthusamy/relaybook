@@ -133,8 +133,8 @@ The past edits of a file in this project, newest first, and the commands from th
 ```
 $ relaybook file calc.js
 2 edits of calc.js in 2 sessions, newest first:
-  2026-11-18 04:44  codex  01a1ecf7  edit  C:workcalccalc.js  ref c20464c02cd34994a0049675224d0cbc
-  2026-11-18 04:36  claude-code  da2c2763  edit  C:workcalccalc.js  ref 88c06e99b4298e84fc0e7d49112c02ef
+  2026-11-18 04:44  codex  01a1ecf7  edit  C:\work\calc\calc.js  ref c20464c02cd34994a0049675224d0cbc
+  2026-11-18 04:36  claude-code  da2c2763  edit  C:\work\calc\calc.js  ref 88c06e99b4298e84fc0e7d49112c02ef
 Commands in those sessions that name the file:
   2026-11-18 04:44  01a1ecf7  exit 0  Get-ChildItem -Force -Name; Get-Content -LiteralPath calc.js,calc.test.js; if (Test-Path AGENTS.md) { Get-Content AGENT…
   2026-11-18 04:36  da2c2763  exit ?  cd "C:/work/calc" && ls -la && cat calc.js && echo "-----" && cat calc.test.js…
@@ -153,12 +153,12 @@ relaybook disconnect <claude-code|codex> [--write]
 
 ```
 $ relaybook connect claude-code --write
-Connect claude-code in C:workcalc
+Connect claude-code in C:\work\calc
   .mcp.json: mcpServers.relaybook
   ...
 Connected claude-code. Undo with: relaybook disconnect claude-code --write
 $ relaybook connect claude-code --write
-Connect claude-code in C:workcalc
+Connect claude-code in C:\work\calc
   .mcp.json: nothing to change
   .claude/settings.local.json: nothing to change
 Already connected. Nothing to do.

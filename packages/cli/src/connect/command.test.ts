@@ -89,6 +89,11 @@ describe('relaybook connect', () => {
     const r = await run(['connect', 'codex', '--write']);
     expect(r.out).toContain('trust this project and review the hooks in Codex');
     expect(r.out).toContain('[mcp_servers.relaybook]');
+    // What was and wasn't checked, and the step after a change to the hooks file.
+    expect(r.out).toContain('Checked with the Codex CLI');
+    expect(r.out).toContain('desktop app');
+    expect(r.out).toContain('Run /hooks in Codex again whenever connect changes this file');
+    expect(r.out).not.toContain('has not been');
     expect(existsSync(path.join(project, '.codex', 'hooks.json'))).toBe(true);
     expect(existsSync(path.join(project, '.codex', 'config.toml'))).toBe(false);
   });
