@@ -68,3 +68,12 @@ export {
 } from './types.ts';
 export type { SubmissionOptions, SubmissionResult } from './validate.ts';
 export { parseReviewRecord, parseSubmission } from './validate.ts';
+export type { LineOptions, SeverityCounts } from './summary.ts';
+export {
+  countBySeverity,
+  countsText,
+  findingLine,
+  placeOf,
+  SEVERITY_RANK,
+  stateText,
+} from './summary.ts';
