@@ -674,17 +674,7 @@ function main(): number {
     rows,
   };
   if (values.out !== undefined) writeFileSync(values.out, `${JSON.stringify(report, null, 2)}\n`);
-  for (const r of rows)
-    process.stdout.write(
-      `${r.name.padEnd(58)} p50 ${String(r.p50).padStart(6)}  p95 ${String(r.p95).padStart(6)}  max ${String(r.max).padStart(6)}` +
-        (r.overhead === null || r.gate === null
-          ? ''
-          : `  +${String(r.overhead)} over bare  gate ${r.ok === null ? 'reported' : r.ok ? 'met' : 'MISSED'}` +
-            (r.retry === undefined
-              ? ''
-              : `  (first run; second run p95 ${String(r.retry.p95)}, +${String(r.retry.overhead)})`)) +
-        `  out ${String(r.stdoutChars)} chars  exit ${r.exits.join(',')}\n`,
-    );
+  for (const r of rows) process.stdout.write(`${rowLine(r)}\n`);
   if (!values.keep) cleanUp(dir);
   return rows.some((r) => r.ok === false) || rows.some((r) => r.exits.some((e) => e !== 0)) ? 1 : 0;
 }
