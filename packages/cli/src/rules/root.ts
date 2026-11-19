@@ -4,6 +4,7 @@
 
 import { canonicalPath, errorCode, pathKey } from '@relaybook/core';
 import { lstatSync, readdirSync } from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 
 export const RULES_FOLDER = '.relaybook';
@@ -41,15 +42,45 @@ const describeKind = (k: EntryKind): string =>
   k === 'link' ? 'a link' : k === 'dir' ? 'a folder' : k === 'file' ? 'a file' : 'not a plain file';
 
 /**
+ * The places Relaybook's own data folder may be: where it resolved to, the RELAYBOOK_HOME
+ * the user set, and `~/.relaybook`. The first is the real folder; the others are the names
+ * it is reached by, which matter when the folder is a link.
+ */
+export function dataFolders(env: NodeJS.ProcessEnv, resolved: string): string[] {
+  const set = env['RELAYBOOK_HOME'];
+  const user = env['HOME'] ?? env['USERPROFILE'] ?? homedir();
+  return [
+    resolved,
+    ...(set !== undefined && path.isAbsolute(set) ? [set] : []),
+    path.join(user, RULES_FOLDER),
+  ];
+}
+
+/**
+ * Whether `folder` (a `.relaybook` in some folder) is Relaybook's own data folder. It is
+ * compared by where it sits, with the folder above it resolved, so a data folder that is a
+ * link is still recognised.
+ */
+export function isDataFolder(folder: string, places: readonly string[]): boolean {
+  const key = pathKey(folder);
+  return places.some(
+    (p) =>
+      key === pathKey(p) ||
+      key === pathKey(path.join(canonicalPath(path.dirname(p)), path.basename(p))),
+  );
+}
+
+/**
  * The project root for sync, diff, check and doctor: the first folder, walking up from the
  * working folder, that holds `.relaybook/rules.md`. The walk stops after the first folder
- * with a `.git` entry. Null when there is none.
+ * with a `.git` entry. Null when there is none. Relaybook's own data folder is never a
+ * project's `.relaybook`, so a folder with no git above it can't reach it by walking up.
  */
-export function findRulesRoot(cwd: string): string | null {
+export function findRulesRoot(cwd: string, places: readonly string[]): string | null {
   let dir = canonicalPath(cwd);
   for (;;) {
     const folder = path.join(dir, RULES_FOLDER);
-    const kind = entryKind(folder);
+    const kind = isDataFolder(folder, places) ? 'missing' : entryKind(folder);
     if (kind !== 'missing') {
       if (kind !== 'dir')
         throw new RulesError(

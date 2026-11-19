@@ -4,6 +4,7 @@
 // check never writes, locks, starts git or creates the data folder.
 
 import { LockBusyError } from '@relaybook/core';
+import path from 'node:path';
 import type { ConnectFs } from '../connect/fs.ts';
 import { realFs } from '../connect/fs.ts';
 import { parse, usageError } from '../args.ts';
@@ -25,7 +26,14 @@ import {
 import { isTargetId, TARGET_IDS } from './registry.ts';
 import type { TargetId } from './registry.ts';
 import { renderFor } from './render.ts';
-import { findRulesRoot, initRoot, SOURCE_REL } from './root.ts';
+import {
+  dataFolders,
+  findRulesRoot,
+  initRoot,
+  isDataFolder,
+  RULES_FOLDER,
+  SOURCE_REL,
+} from './root.ts';
 import { toLf } from './text.ts';
 
 export const RULES_USAGE = `Usage: relaybook rules <command> [options]
@@ -84,7 +92,7 @@ function failure(err: unknown): never {
 }
 
 function rootOf(ctx: Context): string {
-  const root = findRulesRoot(ctx.io.cwd);
+  const root = findRulesRoot(ctx.io.cwd, dataFolders(ctx.io.env, ctx.home.root));
   if (root === null)
     throw new RulesError('There is no .relaybook/rules.md here.', 'Run `relaybook rules init`.');
   return root;
@@ -262,6 +270,11 @@ function parseTargets(value: string | boolean | undefined): TargetId[] {
 
 function runInit(ctx: Context, ids: TargetId[]): Output {
   const root = initRoot(ctx.io.cwd);
+  if (isDataFolder(path.join(root, RULES_FOLDER), dataFolders(ctx.io.env, ctx.home.root)))
+    throw new RulesError(
+      `${root} holds Relaybook's own data folder, not a project's rules.`,
+      'Run it inside a project folder, or in one with a .git entry.',
+    );
   const file = initRules(root, ids);
   return {
     json: { action: 'init', root, file, targets: ids },

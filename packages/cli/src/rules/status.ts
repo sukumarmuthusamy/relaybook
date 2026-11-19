@@ -8,13 +8,13 @@ import { realFs } from '../connect/fs.ts';
 import type { Context } from '../context.ts';
 import { planRules, RulesError, rulesSyncDir } from './engine.ts';
 import type { TargetReport } from './engine.ts';
-import { findRulesRoot } from './root.ts';
+import { dataFolders, findRulesRoot } from './root.ts';
 
 /** Whether the rules in the current folder's project agree with each tool's file. */
 export function checkRules(ctx: Context): Check {
   const name = 'rules';
   try {
-    const root = findRulesRoot(ctx.io.cwd);
+    const root = findRulesRoot(ctx.io.cwd, dataFolders(ctx.io.env, ctx.home.root));
     if (root === null)
       return { name, level: 'ok', detail: 'No .relaybook/rules.md in this project.' };
     const plan = planRules(
