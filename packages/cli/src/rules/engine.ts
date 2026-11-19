@@ -102,6 +102,12 @@ const describeKind = (k: string): string =>
         ? 'a file'
         : 'not a plain file';
 
+/** A line diff of two texts. The last line break is left out, so it adds no empty line. */
+export function textDiff(before: string, after: string): string[] {
+  const trim = (t: string): string => t.replace(/\r?\n$/, '');
+  return diffLines(trim(before), trim(after));
+}
+
 // -- planning -----------------------------------------------------------------------
 
 /** Refuses a path that is not a plain file, or that resolves outside the project. */
@@ -208,7 +214,7 @@ export function planRules(ctx: RulesContext, root: string): RulesPlan {
       diff:
         plan.proposed === null
           ? []
-          : diffLines(before?.toString('utf8') ?? '', plan.proposed.toString('utf8')),
+          : textDiff(before?.toString('utf8') ?? '', plan.proposed.toString('utf8')),
     };
   });
 
@@ -498,9 +504,7 @@ export function planPull(ctx: RulesContext, root: string, id: TargetId, force: b
     target,
     pull,
     discardsSource,
-    diff: pull.ok
-      ? diffLines(plan.sourceBytes.toString('utf8'), pull.content.toString('utf8'))
-      : [],
+    diff: pull.ok ? textDiff(plan.sourceBytes.toString('utf8'), pull.content.toString('utf8')) : [],
   };
 }
 

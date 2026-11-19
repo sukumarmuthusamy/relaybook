@@ -4,7 +4,6 @@
 // check never writes, locks, starts git or creates the data folder.
 
 import { LockBusyError } from '@relaybook/core';
-import { diffLines } from '../connect/diff.ts';
 import type { ConnectFs } from '../connect/fs.ts';
 import { realFs } from '../connect/fs.ts';
 import { parse, usageError } from '../args.ts';
@@ -20,6 +19,7 @@ import {
   planRules,
   RulesError,
   RulesFailure,
+  textDiff,
   writable,
 } from './engine.ts';
 import { isTargetId, TARGET_IDS } from './registry.ts';
@@ -95,7 +95,7 @@ function rootOf(ctx: Context): string {
 const MAX_DIFF_LINES = 60;
 
 function diffText(lines: readonly string[]): string[] {
-  const shown = lines.slice(0, MAX_DIFF_LINES).map((l) => `      ${l}`);
+  const shown = lines.slice(0, MAX_DIFF_LINES).map((l) => `      ${l}`.trimEnd());
   if (lines.length > MAX_DIFF_LINES)
     shown.push(`      ... (${String(lines.length - MAX_DIFF_LINES)} more lines)`);
   return shown;
@@ -359,7 +359,7 @@ function runSync(ctx: Context, o: RulesCommandOptions, a: SyncArgs): Output {
 function blockDiff(plan: RulesPlan, t: TargetReport): string[] {
   const want = renderFor(plan.source, t.id).body;
   if (t.plan.state === 'malformed') return [];
-  return diffLines(t.plan.block === null ? '' : toLf(t.plan.block.body), want);
+  return textDiff(t.plan.block === null ? '' : toLf(t.plan.block.body), want);
 }
 
 function runDiff(ctx: Context, o: RulesCommandOptions): Output {
