@@ -68,6 +68,13 @@ describe('the built bundle', () => {
     expect(all.some((t) => t.includes('node:sqlite'))).toBe(true);
   });
 
+  it('holds no rules sync code', () => {
+    const all = files.map((f) => readFileSync(path.join(dir, 'bundle', f), 'utf8')).join(' ');
+    for (const needle of ['relaybook:start', 'relaybook:hash', 'rules-sync', 'relaybook:only']) {
+      expect(all).not.toContain(needle);
+    }
+  });
+
   it('runs from a folder of its own: a stop with no input prints nothing and exits 0', () => {
     const home = mkdtempSync(path.join(dir, 'home-'));
     const r = spawnSync(
