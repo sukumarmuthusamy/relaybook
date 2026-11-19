@@ -192,12 +192,17 @@ describe('finding the block', () => {
     expect(findBlock(`~~~\n\`\`\`\n~~~\n${block}`).kind).toBe('block');
   });
 
-  it('ignores fences inside the block, and takes the first end line as its end', () => {
-    const body = render('```js\ncode\n');
-    const file = blockText(body, '\n');
-    const found = findBlock(`${file}tail\n`);
+  it('takes the first end line as the end, whatever a closed fence inside holds', () => {
+    const fenced = ['```js', 'code', '```', ''].join('\n');
+    const found = findBlock(blockText(render(fenced), '\n') + 'tail\n');
     expect(found.kind).toBe('block');
-    if (found.kind === 'block') expect(found.block.body).toBe('```js\ncode\n');
+    if (found.kind === 'block') expect(found.block.body).toBe(fenced);
+  });
+
+  it('refuses a block that leaves a code block open: a body Relaybook wrote never does', () => {
+    const open = ['```js', 'code', ''].join('\n');
+    const found = findBlock(blockText(render(open), '\n') + 'tail\n');
+    expect(found).toMatchObject({ kind: 'refused', line: 1 });
   });
 
   it('reads the lines of a block with CRLF endings as LF', () => {
@@ -312,5 +317,68 @@ describe('the end of a rendered body', () => {
     const r = renderFor(source('\uFEFFa\r\nb\r\n'), 'codex');
     expect(r.body).toBe('a\nb\n');
     expect(toLf(r.body)).toBe(r.body);
+  });
+});
+
+describe('a block whose end can not be trusted', () => {
+  const H = hashLine('b'.repeat(64));
+  const block = blockText(R1, '\n');
+  const docs = 'My own notes.\n\nKeep these.\n';
+  const example = `\`\`\`md\n${START}\n${H}\n${END}\n\`\`\`\n`;
+  const cases: [string, string][] = [
+    ['a second start inside the block', `${START}\n${H}\n${START}\n${END}\n`],
+    ['a second hash line inside the block', `${START}\n${H}\n${H}\n${END}\n`],
+    [
+      'an end marker with a trailing space, then notes and a fenced example',
+      `${START}\n${H}\nBe kind.\n${END} \n\n${docs}\n${example}`,
+    ],
+    [
+      'an end marker in other letters, then notes',
+      `${START}\n${H}\nBe kind.\n<!-- RELAYBOOK:END -->\n${docs}\n${example}`,
+    ],
+    [
+      'a deleted end marker, then notes and a fenced example of the end marker',
+      `${START}\n${H}\nBe kind.\n\n${docs}\n\`\`\`md\n${END}\n\`\`\`\n`,
+    ],
+    ['an unclosed fence inside the block', `${START}\n${H}\n\`\`\`\nBe kind.\n${END}\n`],
+    ['a marker-like line inside the block', `${START}\n${H}\n<!-- relaybook:note -->\n${END}\n`],
+    ['an unclosed fence after the block that holds a start', `${block}\`\`\`\n${START}\n`],
+    ['an unclosed fence after the block that holds an end', `${block}${docs}~~~\n${END}\n`],
+    ['an unclosed fence after the block that holds a hash line', `${block}\`\`\`\n${H}\n`],
+    [
+      'an unclosed fence after the block that holds a marker-like line',
+      `${block}\`\`\`\n<!--relaybook:start-->\n`,
+    ],
+  ];
+
+  it.each(cases)('refuses %s, so nothing is replaced and no text is swallowed', (_name, file) => {
+    expect(findBlock(file).kind).toBe('refused');
+    const p = planTarget(bytes(file), R2);
+    expect(p.state).toBe('malformed');
+    expect(p.proposed).toBeNull();
+  });
+
+  it('still finds a block with a closed fenced example of the markers after it', () => {
+    const file = `# P\n\n${block}\n${docs}\n${example}tail\n`;
+    expect(findBlock(file).kind).toBe('block');
+    const p = planTarget(bytes(file), R2);
+    expect(p.state).toBe('stale');
+    expect(text(p.proposed)).toBe(`# P\n\n${blockText(R2, '\n')}\n${docs}\n${example}tail\n`);
+  });
+
+  it('still finds a block with an unclosed fence after it that holds no marker', () => {
+    const file = `${block}\n${docs}\`\`\`\nsome code\n`;
+    expect(findBlock(file).kind).toBe('block');
+    expect(text(planTarget(bytes(file), R2).proposed)).toBe(
+      `${blockText(R2, '\n')}\n${docs}\`\`\`\nsome code\n`,
+    );
+  });
+
+  it('still finds a block whose body shows the tool section lines in a fenced example', () => {
+    const body =
+      'Use sections:\n```md\n<!-- relaybook:only codex -->\nx\n<!-- relaybook:end-only -->\n```\n';
+    const file = blockText(render(body), '\n');
+    expect(findBlock(file).kind).toBe('block');
+    expect(planTarget(bytes(file), render(body)).state).toBe('in-sync');
   });
 });

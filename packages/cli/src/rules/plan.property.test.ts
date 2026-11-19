@@ -179,6 +179,7 @@ describe('idempotency', () => {
 });
 
 describe('no second block, whatever the file holds', () => {
+  const eols14 = Array.from({ length: 14 }, () => '\n');
   const soup = fc.oneof(
     { weight: 5, arbitrary: plain },
     {
@@ -236,7 +237,21 @@ describe('no second block, whatever the file holds', () => {
           expect(hashes).toBe(before + (plan.state === 'append' ? 1 : 0));
         },
       ),
-      { numRuns: 2_000 },
+      {
+        numRuns: 2_000,
+        // Counterexamples a review found, run every time: a start or a second hash line
+        // inside a block that was taken for one block.
+        examples: [
+          [[START, hashLine('b'.repeat(64)), START, END], eols14, false, true, render('x\n')],
+          [
+            [START, hashLine('b'.repeat(64)), hashLine('b'.repeat(64)), END],
+            eols14,
+            false,
+            true,
+            render('x\n'),
+          ],
+        ],
+      },
     );
   });
 
@@ -248,6 +263,78 @@ describe('no second block, whatever the file holds', () => {
           expect(findBlock(plan.proposed.toString('utf8')).kind).toBe('block');
       }),
       { numRuns: RUNS },
+    );
+  });
+});
+
+describe('a block that is found can be trusted', () => {
+  const ONLY = /^<!-- relaybook:only [^ ]* -->$/;
+  const marker = (l: string): boolean =>
+    /^\s*<!--\s*relaybook:/i.test(l) && !ONLY.test(l) && l !== '<!-- relaybook:end-only -->';
+  const hidden = (l: string): boolean => l === START || l === END || HASH_LINE.test(l) || marker(l);
+  const H = hashLine('b'.repeat(64));
+
+  const piece = fc.oneof(
+    { weight: 4, arbitrary: plain },
+    {
+      weight: 6,
+      arbitrary: fc.constantFrom(
+        START,
+        END,
+        H,
+        `${END} `,
+        '<!-- RELAYBOOK:END -->',
+        '<!--relaybook:start-->',
+        '<!-- relaybook:note -->',
+        '<!-- relaybook:only codex -->',
+        '<!-- relaybook:end-only -->',
+        '```',
+        '~~~',
+        '```md',
+        '',
+      ),
+    },
+  );
+  // Mostly files that open with a well-formed start, so the interesting paths are reached.
+  const file = fc
+    .tuple(fc.boolean(), fc.array(piece, { maxLength: 12 }))
+    .map(([opens, ls]) => (opens ? [START, H, ...ls] : ls).map((l) => `${l}\n`).join(''));
+
+  /** What a reader may rely on once findBlock has returned a block. */
+  function trusted(text: string): boolean {
+    const found = findBlock(text);
+    if (found.kind !== 'block') return true;
+    const body = found.block.body.split('\n').slice(0, -1);
+    if (body.some(marker)) return false;
+    let f: Fence | null = null;
+    for (const l of body) f = f === null ? fenceOpens(l) : fenceCloses(l, f) ? null : f;
+    if (f !== null) return false;
+    // After the block: a fence left open to the end of the file may not hold a marker line.
+    const after = text.slice(found.block.endOffset).split(/\r?\n/);
+    let open: Fence | null = null;
+    let from = 0;
+    for (const [i, l] of after.entries()) {
+      if (open === null) {
+        open = fenceOpens(l);
+        if (open !== null) from = i + 1;
+      } else if (fenceCloses(l, open)) open = null;
+    }
+    return open === null || !after.slice(from).some(hidden);
+  }
+
+  it('holds no marker line and no open fence, and no unclosed fence after it hides one', () => {
+    fc.assert(
+      fc.property(file, (text) => trusted(text)),
+      {
+        numRuns: 5_000,
+        // The shapes a review found, run every time.
+        examples: [
+          [`${START}\n${H}\n${START}\n${END}\n`],
+          [`${START}\n${H}\n${H}\n${END}\n`],
+          [`${START}\n${H}\n${END} \nnotes\n\`\`\`md\n${END}\n\`\`\`\n`],
+          [`${START}\n${H}\n${END}\n\`\`\`\n${START}\n`],
+        ],
+      },
     );
   });
 });

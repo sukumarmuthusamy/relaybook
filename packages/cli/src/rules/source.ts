@@ -239,7 +239,7 @@ export function parseSource(bytes: Uint8Array): SourceResult {
     const t = textOf(i);
     const ch = badCharacter(t, i + 1);
     if (ch !== null) issues.push(ch);
-    if (t !== END_ONLY && /relaybook:(start|end|hash)/.test(t))
+    if (t !== END_ONLY && /relaybook:(start|end|hash)/i.test(t))
       issues.push(
         bad(
           'This line has Relaybook marker text (relaybook:start, relaybook:end or relaybook:hash).',
@@ -329,6 +329,15 @@ export function parseSource(bytes: Uint8Array): SourceResult {
           ),
         );
       }
+    } else if (MARKER_LIKE.test(t) && !ONLY_LINE.test(t) && t !== END_ONLY) {
+      issues.push(
+        bad(
+          'This line looks like a Relaybook marker. Even in a code block it would make the managed block unreadable.',
+          n,
+          1,
+          'Remove it, or write the example without the Relaybook comment.',
+        ),
+      );
     }
     if (!directive) {
       if (fence === null) fence = fenceOpens(t);

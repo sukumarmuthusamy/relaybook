@@ -224,3 +224,17 @@ describe('secrets in the source', () => {
     expect(secretWarnings('nothing to see\n', new Masker())).toEqual([]);
   });
 });
+
+describe('text that would make a managed block unreadable', () => {
+  it('refuses marker words in any letter case', () => {
+    for (const line of ['<!-- RELAYBOOK:END -->', '<!-- Relaybook:Start -->', 'see RelayBook:Hash'])
+      expect(issues(`a\n${line}\n`)[0]).toMatchObject({ line: 2 });
+  });
+
+  it('refuses a marker-like line in a code block, except the exact tool section lines', () => {
+    expect(issues('```\n<!-- relaybook:note -->\n```\n')[0]).toMatchObject({ line: 2 });
+    expect(issues('```\n  <!--relaybook:only codex-->\n```\n')[0]).toMatchObject({ line: 2 });
+    expect(issues('```\n<!-- relaybook:end-only -->  \n```\n')[0]).toMatchObject({ line: 2 });
+    ok('```\n<!-- relaybook:only codex -->\n<!-- relaybook:end-only -->\n```\n');
+  });
+});
