@@ -282,7 +282,7 @@ describe('pulling a tool file back into the source', () => {
       buildPull({ source: bytes('\0'), target: synced(src), id: 'claude-code', force: true }),
     ).toMatchObject({ ok: false });
     // A hand edit that puts text in the block that rules.md may not hold.
-    const bad = text(synced(src)).replace('Be kind.', 'Be kind.\nmore‮');
+    const bad = text(synced(src)).replace('Be kind.', 'Be kind.\nmore\u202E');
     expect(
       buildPull({ source: bytes(src), target: bytes(bad), id: 'claude-code', force: true }),
     ).toMatchObject({ ok: false, overridable: false });

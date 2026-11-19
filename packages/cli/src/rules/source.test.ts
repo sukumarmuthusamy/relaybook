@@ -78,7 +78,7 @@ describe('the characters and words a source may hold', () => {
   });
 
   it('refuses text direction controls, including the left and right marks', () => {
-    for (const cp of ['؜', '‎', '‏', '‪', '‮', '⁦', '⁩']) {
+    for (const cp of ['\u061C', '\u200E', '\u200F', '\u202A', '\u202E', '\u2066', '\u2069']) {
       const r = issues(`a${cp}b\n`);
       expect(r[0]).toMatchObject({ line: 1, column: 2 });
     }
