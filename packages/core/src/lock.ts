@@ -4,7 +4,7 @@
 // that started at another time (the PID was reused). A stale lock is taken over; a
 // live one is never broken.
 
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { closeSync, linkSync, openSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -104,6 +104,49 @@ export function processStartTime(pid: number): number | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * `processStartTime` without blocking: the same commands, run with `execFile`, so the event
+ * loop keeps turning while PowerShell or `ps` starts. Null when it can't be read.
+ */
+export function processStartTimeAsync(pid: number): Promise<number | null> {
+  return new Promise((resolve) => {
+    const done = (out: string | Buffer, suffix = ''): void => {
+      const t = Date.parse(`${String(out).trim()}${suffix}`);
+      resolve(Number.isNaN(t) ? null : t);
+    };
+    try {
+      if (process.platform === 'win32') {
+        execFile(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            `(Get-Process -Id ${String(pid)} -ErrorAction Stop).StartTime.ToUniversalTime().ToString('o')`,
+          ],
+          { encoding: 'utf8', timeout: 15_000, windowsHide: true },
+          (err, stdout) => {
+            if (err === null) done(stdout);
+            else resolve(null);
+          },
+        );
+        return;
+      }
+      execFile(
+        'ps',
+        ['-o', 'lstart=', '-p', String(pid)],
+        { encoding: 'utf8', timeout: 5_000, env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } },
+        (err, stdout) => {
+          if (err === null) done(stdout, ' UTC');
+          else resolve(null);
+        },
+      );
+    } catch {
+      resolve(null);
+    }
+  });
 }
 
 export type LockState = 'free' | 'held' | 'stale';
@@ -218,6 +261,10 @@ export function acquireLock(file: string, options: LockOptions = {}): Lock {
     pause(100);
   }
 
+  return makeLock(file, info);
+}
+
+function makeLock(file: string, info: LockInfo): Lock {
   let released = false;
   const release = (): void => {
     if (released) return;
@@ -227,6 +274,98 @@ export function acquireLock(file: string, options: LockOptions = {}): Lock {
   };
   process.on('exit', release);
   return { info, release };
+}
+
+export interface AsyncLockOptions {
+  /** How long to wait for a busy lock, in ms. Default 2000. */
+  waitMs?: number;
+  /** Replaced in tests. */
+  startTimeOf?: (pid: number) => Promise<number | null>;
+  /** How often a busy lock is looked at again, in ms. Default 50. */
+  pollMs?: number;
+}
+
+/** The longest an async acquisition waits unless told otherwise. */
+export const ASYNC_LOCK_WAIT_MS = 2_000;
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+/**
+ * `lockState` for a caller that must not block. The lock file is a few bytes, so reading it
+ * is cheap; what is slow is asking the OS when a PID's process started, so that is async,
+ * and `checked` remembers a holder whose start time was already compared during this
+ * acquisition, so it is asked at most once.
+ */
+async function lockStateAsync(
+  file: string,
+  options: AsyncLockOptions,
+  checked: Set<string>,
+): Promise<LockState> {
+  let text: string;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch (err) {
+    return errorCode(err) === 'ENOENT' ? 'free' : 'held';
+  }
+  const info = parseInfo(text);
+  if (info === null) {
+    try {
+      return Date.now() - statSync(file).mtimeMs > UNREADABLE_GRACE_MS ? 'stale' : 'held';
+    } catch {
+      return 'free';
+    }
+  }
+  if (info.pid === process.pid && info.startedAt === ownStartTime()) return 'held';
+  if (!alive(info.pid)) return 'stale';
+  if (checked.has(info.token)) return 'held';
+  checked.add(info.token);
+  const started = await (options.startTimeOf ?? processStartTimeAsync)(info.pid);
+  if (started !== null && Math.abs(started - info.startedAt) > START_TOLERANCE_MS) return 'stale';
+  return 'held';
+}
+
+/**
+ * Takes the lock like `acquireLock`, but waits with timers instead of blocking the thread,
+ * so a server's event loop keeps running while it waits. It gives up with LockBusyError
+ * after `waitMs` (2 s unless told otherwise).
+ */
+export async function acquireLockAsync(
+  file: string,
+  options: AsyncLockOptions = {},
+): Promise<Lock> {
+  ensureDir(path.dirname(file));
+  const info: LockInfo = {
+    pid: process.pid,
+    startedAt: ownStartTime(),
+    token: randomBytes(12).toString('hex'),
+  };
+  const deadline = Date.now() + (options.waitMs ?? ASYNC_LOCK_WAIT_MS);
+  const poll = options.pollMs ?? 50;
+  const checked = new Set<string>();
+  for (;;) {
+    if (tryCreate(file, info)) break;
+    let seen: string;
+    try {
+      seen = readFileSync(file, 'utf8');
+    } catch (err) {
+      if (errorCode(err) === 'ENOENT') continue;
+      if (Date.now() >= deadline) throw new LockBusyError(null);
+      await sleep(poll);
+      continue;
+    }
+    const state = await lockStateAsync(file, options, checked);
+    if (state === 'free') continue;
+    if (state === 'stale') {
+      removeStale(file, seen);
+      continue;
+    }
+    if (Date.now() >= deadline) throw new LockBusyError(parseInfo(seen));
+    await sleep(poll);
+  }
+  return makeLock(file, info);
 }
 
 /** Runs a synchronous `fn` while holding the lock. */
