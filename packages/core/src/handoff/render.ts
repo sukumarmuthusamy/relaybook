@@ -31,6 +31,10 @@ export interface RenderOptions {
   masker: Masker;
   /** ms UTC; ages are counted from here. */
   now: number;
+  /** Lines added at the end, inside the same fence and counted in the budget. */
+  extra?: readonly string[];
+  /** Replaces the lead line of the target. */
+  lead?: string;
 }
 
 const LEAD: Record<RenderTarget, string | null> = {
@@ -217,8 +221,10 @@ function body(p: HandoffPacket, now: number, d: Detail): string {
 }
 
 function wrap(text: string, o: RenderOptions): string {
-  const masked = o.masker.mask(text);
-  const lead = LEAD[o.target];
+  const all =
+    o.extra === undefined || o.extra.length === 0 ? text : `${text}\n${o.extra.join('\n')}`;
+  const masked = o.masker.mask(all);
+  const lead = o.lead ?? LEAD[o.target];
   if (o.target === 'terminal') return masked;
   const fenced = fence(masked);
   return lead === null ? fenced : `${lead}\n${fenced}`;
@@ -263,7 +269,11 @@ export function renderCandidates(
   const lines: string[] = [];
   if (o.why === 'none') {
     lines.push('No earlier session in this project to hand off from.');
-    return wrap(lines.join('\n'), o);
+    const found = o.extra !== undefined && o.extra.length > 0 && o.target === 'hook';
+    return wrap(
+      lines.join('\n'),
+      found ? { ...o, lead: 'Relaybook found open review findings in this project.' } : o,
+    );
   }
   if (o.why === 'ambiguous')
     lines.push(
