@@ -18,6 +18,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import type { Io } from './io.ts';
 import { EXIT } from './io.ts';
 import { main } from './main.ts';
+import { intentMissing } from './review.ts';
 
 const git = gitExecutable();
 const realGit = git === null ? it.skip : it;
@@ -464,5 +465,26 @@ describe('usage', () => {
     expect((await run(['review', 'explode'])).code).toBe(EXIT.usage);
     expect((await run(['review', 'show'])).code).toBe(EXIT.usage);
     expect((await run(['review', 'show', 'a', 'b'])).code).toBe(EXIT.usage);
+  });
+});
+
+describe('the hint when the brief has no intent', () => {
+  it('says how many sessions were close in time, and asks for --session', () => {
+    const text = intentMissing('3 candidate sessions; pass --session');
+    expect(text).toContain('3 candidate sessions were close in time');
+    expect(text).toContain('--session <id>');
+    expect(text).not.toContain('none is indexed');
+  });
+
+  it('points at `relaybook sync` when there is nothing to pick from', () => {
+    for (const why of [
+      'no index yet; run `relaybook sync` first',
+      'the sessions could not be read',
+      null,
+    ]) {
+      const text = intentMissing(why);
+      expect(text).toContain('none is indexed yet');
+      expect(text).toContain('relaybook sync');
+    }
   });
 });

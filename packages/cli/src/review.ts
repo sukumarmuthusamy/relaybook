@@ -150,6 +150,17 @@ export interface RequestArgs {
   session?: string;
 }
 
+/**
+ * Why the brief has no intent. An ambiguous pick says how many sessions were close in time,
+ * so its hint is not the one for an empty index.
+ */
+export function intentMissing(why: string | null): string {
+  const n = /^(\d+) candidate sessions;/.exec(why ?? '')?.[1];
+  if (n !== undefined)
+    return `The brief does not say what was asked: ${n} candidate sessions were close in time. Pass --session <id> to include one.`;
+  return 'The brief does not say what was asked: no single session could be picked, or none is indexed yet. Run `relaybook sync`, then pass --session to include it.';
+}
+
 export async function runReviewRequest(
   ctx: Context,
   a: RequestArgs,
@@ -157,14 +168,15 @@ export async function runReviewRequest(
 ): Promise<Output> {
   const env = envOf(ctx);
   const at = ctx.io.now();
+  let intentWhy: string | null = null;
   try {
     const made = await requestReview(env, {
       cwd: ctx.io.cwd,
       base: a.base,
       toTool: a.to,
       git,
-      intent: () =>
-        gatherIntent({
+      intent: async () => {
+        const intent = await gatherIntent({
           home: ctx.home,
           adapters: ctx.adapters(),
           masker: ctx.masker,
@@ -174,7 +186,10 @@ export async function runReviewRequest(
           ambiguityWindowMs: ctx.config.handoff.ambiguityMinutes * 60_000,
           git,
           ...(a.session === undefined ? {} : { session: a.session }),
-        }),
+        });
+        if (!intent.included) intentWhy = intent.why;
+        return intent;
+      },
     });
     const r = made.record;
     const who = a.to ?? 'the reviewer';
@@ -193,7 +208,7 @@ export async function runReviewRequest(
         `Review ${made.rid} requested${a.to === null ? '' : ` for ${a.to}`}.`,
         `Brief: ${p(made.briefPath)}`,
         r.from === null
-          ? 'The brief does not say what was asked: no single session could be picked, or none is indexed yet. Run `relaybook sync`, then pass --session to include it.'
+          ? intentMissing(intentWhy)
           : `The brief quotes what was asked in ${r.from.tool} session ${p(r.from.session.slice(0, 8))}.`,
         r.dirty
           ? 'There are uncommitted changes: the reviewer sees their file names, not the changes. Commit first for a review of everything.'

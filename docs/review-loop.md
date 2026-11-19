@@ -75,7 +75,7 @@ Open review findings: 1 high, 1 medium
 <<<end-relaybook-records 4480e2e61860a31319264f77>>>
 ```
 
-It lists at most three findings, high first and then the newest, each cut to 120 characters, and the whole block stays within 100 estimated tokens however long the findings are. It never takes room from the handoff. The branch is named when it isn't the one checked out. The block appears whether the packet is chosen, ambiguous or absent. `relaybook handoff` and `relay_handoff` show the same block.
+It lists at most three findings, high first and then the newest, each cut to 120 characters, and the whole block stays within 100 estimated tokens however long the findings are. It is capped at 100 tokens so it never crowds the handoff out of the 400-token budget. The branch is named when it isn't the one checked out. The block appears whether the packet is chosen, ambiguous or absent. `relaybook handoff` and `relay_handoff` show the same block.
 
 The block comes from one read of the review log. It starts no process and opens no index. With no index and no review log, the hook prints nothing, as before.
 
