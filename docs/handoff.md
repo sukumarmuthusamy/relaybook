@@ -33,7 +33,7 @@ That's real output from a short Claude Code session in a scratch repository, wit
 
 A line with nothing to say is left out. `git` missing, or the folder gone, gives `git not available` on the two git lines instead of an error. When the unsynced part of the transcript was too big to read in full (the cap is 4 MiB), the packet ends with "Partly synced".
 
-A packet doesn't say what the next step is, and it doesn't summarize the work. It lists what happened, so the next agent can check it against the files. Dead ends, open questions and review findings aren't in it yet.
+A packet doesn't say what the next step is, and it doesn't summarize the work. It lists what happened, so the next agent can check it against the files. Dead ends and open questions aren't in it. Open review findings are, in a short block of their own: see [Open review findings](#open-review-findings).
 
 **Limits:** "Uncommitted files" is the state when the packet is built, not when the source session ended, so work done in between shows up. The commit window starts a minute before the session's first record, so a commit made just before the session began is listed as in the window.
 
@@ -91,11 +91,24 @@ The text of a packet is masked a second time when it's rendered. Past prompts ca
 
 The budget is in estimated tokens (characters divided by four). The hook uses 400, `handoff` and `relay_handoff` default to 1,500 and take `--budget` from 300 to 20,000. When a packet is over budget, Relaybook drops detail in this order: more files, more commits, longer asks. It never cuts a line in the middle, and it says how many items it left out ("+3 more").
 
+## Open review findings
+
+When the project has open review findings (see [review](commands.md#review)), the text ends with a block of at most 100 estimated tokens inside the same fence:
+
+```
+Open review findings: 1 high, 2 medium
+- [high] src/parse.ts:7 (branch feature/x) null deref in parse
+```
+
+The first line counts every open finding by severity. Up to three findings follow, high ones first and then the newest, one line each, with the text cut to 120 characters and cut further, then dropped, if the block would go over 100 tokens. A branch is named only when it isn't the one checked out. Resolved and dismissed findings are never shown. The same block comes with `relaybook handoff` and `relay_handoff`, and with a list of candidate sessions. With no earlier session in the project, it's the whole output of a session start. The 400-token budget of the hook includes the block, so a packet with a block gives up its own detail first, in the usual order.
+
+The text of a finding comes from a reviewer, so it's treated like any past record: control characters and line breaks are replaced, it's masked, and it can't close the fence.
+
 ## The session-start hook
 
 `relaybook connect claude-code` and `relaybook connect codex` register the hook, and the [install guides](install/claude-code.md) cover the rest. At the start of a new session the tool runs the hook, which builds a packet with a 400-token budget and prints it. The tool puts the printed text in front of the model. A resumed or compacted session isn't handed anything, because it has its own context.
 
-If no index exists, or there's no earlier session, or anything goes wrong, the hook prints nothing and exits 0. It's never allowed to stop your session from starting.
+If there is no index and no review log, or no earlier session and no open findings, or anything goes wrong, the hook prints nothing and exits 0. With no index but open findings, it prints the findings alone. It's never allowed to stop your session from starting.
 
 On the machine we built this on (Windows 11, Node 24.14.0), Claude Code recorded its `SessionStart` hook at 487 to 582 ms, a measurement that includes starting the hook through a small wrapper that adds a second Node start. [The hook budgets](architecture.md#hooks) have the numbers that are gated.
 

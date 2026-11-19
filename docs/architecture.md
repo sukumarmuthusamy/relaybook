@@ -103,7 +103,7 @@ Measured numbers are in [ADR 0001](decisions/0001-sqlite.md#follow-up-2026-11-17
 
 A hook is a command a coding tool runs at a point in a session and gives a JSON object on stdin. Relaybook registers three kinds of event, and each tool decides whether to run them (see the [install guides](install/claude-code.md)):
 
-- **`SessionStart`** builds a handoff packet with a 400-token budget and prints it. Printing nothing is a valid answer, and it's what any error produces.
+- **`SessionStart`** builds a handoff packet with a 400-token budget and prints it, with a short block of open review findings when the project has any (read from the review log, with the branch taken from `.git/HEAD` and no extra process). With neither an index nor a review log, it loads nothing and prints nothing. Printing nothing is a valid answer, and it's what any error produces.
 - **`Stop`** and **`SessionEnd`** (and Claude Code's `StopFailure`) append one line to `spool/<tool>.jsonl` in the data folder and start a detached `relaybook sync`, which takes the line into the journal as a stop record. The hook itself doesn't touch the journal or the index.
 
 Everything a hook does is limited so that it can't hold up the tool:
@@ -125,7 +125,7 @@ The gates compare a hook run to a bare `node -e ""` started the same way, as p95
 | SessionStart, overhead        | at most 250 ms | at most 120 ms | reported only |
 | SessionStart, absolute        | at most 400 ms | at most 200 ms | reported only |
 
-`bench/hooks.ts` measures again once when a gate is missed, and keeps both sets of numbers in its output. The `hooks-timing` CI job runs it on all three systems and uploads the result. On the first CI run on this branch, session start cost 45 to 55 ms more than bare Node on Linux and 150 to 173 ms on Windows, inside the gates; a `Stop` that only spools a line cost 5 ms and 14 ms more. A `Stop` that also starts the background sync cost 24 ms more at the median on Linux and 72 ms more on Windows, because starting a Node process is the cost; that row is reported and not gated. On the Windows laptop this was built on, session start costs about 214 ms more than bare Node at the median, and its p95 gate is met in some runs and not in others. The numbers and what they mean are in [the session-start timing](decisions/0005-hooks-spool-and-packet.md#windows-session-start-timing).
+`bench/hooks.ts` also times a session start in a store whose review log holds 500 open findings, the most one review may hold, against the same gates. It measures again once when a gate is missed, and keeps both sets of numbers in its output. The `hooks-timing` CI job runs it on all three systems and uploads the result. On the first CI run on this branch, session start cost 45 to 55 ms more than bare Node on Linux and 150 to 173 ms on Windows, inside the gates; a `Stop` that only spools a line cost 5 ms and 14 ms more. A `Stop` that also starts the background sync cost 24 ms more at the median on Linux and 72 ms more on Windows, because starting a Node process is the cost; that row is reported and not gated. On the Windows laptop this was built on, session start costs about 214 ms more than bare Node at the median, and its p95 gate is met in some runs and not in others. The numbers and what they mean are in [the session-start timing](decisions/0005-hooks-spool-and-packet.md#windows-session-start-timing).
 
 ## Limits
 

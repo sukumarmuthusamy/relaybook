@@ -14,6 +14,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import type { Home } from '@relaybook/core';
 import { cpus, setPriority, tmpdir } from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -27,6 +28,8 @@ import {
   Masker,
   ProjectResolver,
   rebuild,
+  recordBase,
+  reviewLogFile,
   sync,
 } from '@relaybook/core';
 import { claudeTranscript, corpus, END, sessionEvents } from './corpus.ts';
@@ -142,7 +145,13 @@ function makeRepo(work: string): void {
  * the rest in other projects, plus one newest session with a real transcript that has a few
  * lines the index has not read yet.
  */
-function build(dir: string, sessions: number, events: number, projectSessions: number): Fixture {
+function build(
+  dir: string,
+  sessions: number,
+  events: number,
+  projectSessions: number,
+  openFindings = 0,
+): Fixture {
   rmSync(dir, { recursive: true, force: true });
   const work = path.join(dir, 'work');
   const claude = path.join(dir, 'claude');
@@ -184,7 +193,55 @@ function build(dir: string, sessions: number, events: number, projectSessions: n
   });
   const tail = claudeTranscript(c, NEWEST, work, 1).split('\n').slice(0, 2).join('\n');
   writeFileSync(file, `${readText(file)}${tail}\n`);
+  if (openFindings > 0) writeReviewLog(home, masker.mask(project), openFindings);
   return { root: dir, home: home.root, claude, work, projectSessions };
+}
+
+/**
+ * A review log for the project with one request and `count` open findings, written the way the
+ * writer does (whole lines, in the same shapes), in batches of 50 like the tools submit them.
+ */
+function writeReviewLog(home: Home, project: string, count: number): void {
+  const env = { home, masker: new Masker(), project, now: () => END - 60_000 };
+  const rid = 'rBENCHAAA';
+  const lines: unknown[] = [
+    {
+      ...recordBase(env, rid),
+      kind: 'review.request',
+      project,
+      branch: 'bench/feature',
+      base: { ref: 'main', sha: 'a'.repeat(40) },
+      head: 'b'.repeat(40),
+      dirty: false,
+      from: null,
+      toTool: 'codex',
+      briefPath: '/work/.relaybook/local/REVIEW-rBENCHAAA.md',
+      brief: '# brief',
+    },
+  ];
+  const severities = ['high', 'medium', 'low'] as const;
+  for (let at = 0; at < count; at += 50) {
+    const findings = [];
+    for (let i = at; i < Math.min(count, at + 50); i++)
+      findings.push({
+        fid: `${rid}-${i.toString(16).padStart(10, '0')}`,
+        severity: severities[i % 3] ?? 'low',
+        file: `src/module${String(i % 40)}.ts`,
+        line: 10 + (i % 200),
+        text: `Finding ${String(i)}: the value read here can be undefined when the earlier call returns early, so the next line throws.`,
+      });
+    lines.push({
+      ...recordBase(env, rid),
+      kind: 'review.findings',
+      reviewer: 'codex',
+      client: 'bench',
+      findings,
+    });
+  }
+  mkdirSync(home.reviews, { recursive: true });
+  writeFileSync(reviewLogFile(home, project), lines.map((l) => `${JSON.stringify(l)}\n`).join(''), {
+    mode: 0o600,
+  });
 }
 
 const readText = (f: string): string => {
@@ -348,6 +405,21 @@ function run(args: {
       args.events,
       projectSessions,
     );
+    const t = time(
+      label,
+      args.runs,
+      [HOOK, 'claude-code', 'SessionStart'],
+      envFor(f.root, { RELAYBOOK_HOOK_SYNC: '0' }),
+      call('SessionStart', f.work, { source: 'startup' }),
+    );
+    rows.push(judge(t, bare, 'start'));
+  }
+  // The same gates with a review log of 500 open findings in the project (the most one review
+  // may hold): the block is read from the log and cut to its share of the budget.
+  {
+    const label = `session start, ${String(args.sessions)} sessions, 25 in the project, 500 open findings`;
+    say(`${label}...`);
+    const f = build(path.join(args.dir, 'store-reviews'), args.sessions, args.events, 25, 500);
     const t = time(
       label,
       args.runs,
