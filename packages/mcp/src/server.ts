@@ -1,8 +1,11 @@
-// The Relaybook MCP server: relay_search, relay_read, relay_file and relay_handoff over stdio.
+// The Relaybook MCP server over stdio: relay_search, relay_read, relay_file and relay_handoff,
+// which only read, and relay_review_status and relay_review_submit (see review.ts).
 //
-// The server only reads. It opens the index read-only for each call, so a sync or a
-// rebuild can run at the same time. Nothing is written to stdout except protocol
-// messages; problems go to the log, by code.
+// The four history tools open the index read-only for each call, so a sync or a rebuild
+// can run at the same time. The one thing the server writes is a record in a project's review
+// log, through relay_review_submit; it never writes the index and never takes the data
+// folder's writer lock. Nothing is written to stdout except protocol messages; problems go
+// to the log, by code.
 
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import { McpServer } from '@modelcontextprotocol/server';
@@ -26,6 +29,7 @@ import {
 import * as z from 'zod';
 
 import { renderFile, renderPassage, renderSearch } from './render.ts';
+import { registerReviewTools } from './review.ts';
 
 export interface McpOptions {
   home: Home;
@@ -42,6 +46,8 @@ export interface McpOptions {
     ambiguityWindowMs?: number;
   };
   now?: () => number;
+  /** Replaced in tests: how long the review lock is waited for. */
+  reviewLock?: { waitMs?: number; pollMs?: number };
 }
 
 /** Search results per call; less than the CLI allows, to keep responses short. */
@@ -300,6 +306,8 @@ ${made.text}`,
       }
     },
   );
+
+  registerReviewTools(server, o);
 
   return server;
 }

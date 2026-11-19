@@ -44,7 +44,7 @@ One folder per tool, each exporting an `Adapter`: `discover()` lists the transcr
 
 ### `@relaybook/mcp`
 
-The MCP server: four read-only tools over stdio (`relay_search`, `relay_read`, `relay_file`, `relay_handoff`). It renders results as plain text and fences everything quoted from storage. See [commands.md](commands.md#mcp) and [privacy.md](privacy.md#what-the-mcp-server-returns).
+The MCP server: six tools over stdio. Four only read (`relay_search`, `relay_read`, `relay_file`, `relay_handoff`), `relay_review_status` reads the review log, and `relay_review_submit` adds findings to it. It renders results as plain text and fences everything quoted from storage. See [commands.md](commands.md#mcp) and [privacy.md](privacy.md#what-the-mcp-server-returns).
 
 ### `@relaybook/hooks`
 

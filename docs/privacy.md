@@ -70,7 +70,7 @@ This works on what's in the transcript when Relaybook reads it. Text from before
 
 `relaybook mcp` gives a model past prompts, replies and commands. Those are text from earlier sessions, and some of it may have come from places you don't control: a web page, a README, an issue. That makes it a route for prompt injection.
 
-So every response puts the stored text between two boundary lines that carry a random token, new for each response, and says that what's between them is data, not instructions. Stored text can't close the block early: any copy of the token or of the boundary markers inside it, in any letter case, is replaced. This lowers the risk. It doesn't remove it, because a model can still choose to follow text it was told is data. The tools only read, so the worst a hostile record can do through Relaybook itself is mislead the model that read it.
+So every response puts the stored text between two boundary lines that carry a random token, new for each response, and says that what's between them is data, not instructions. Stored text can't close the block early: any copy of the token or of the boundary markers inside it, in any letter case, is replaced. This lowers the risk. It doesn't remove it, because a model can still choose to follow text it was told is data. The history tools only read, so the worst a hostile record can do through Relaybook itself is mislead the model that read it. The one tool that writes, `relay_review_submit`, adds findings to a review log: it checks them, strips control characters, masks them, and cannot change or remove anything already there.
 
 ## Deleting your data
 

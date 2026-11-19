@@ -144,7 +144,7 @@ async function call(c: Client, name: string, args: Record<string, unknown>): Pro
 const textOf = (r: ToolResult): string => r.content[0]?.text ?? '';
 
 describe('MCP server, in process', () => {
-  it('lists four read-only tools with short descriptions', async () => {
+  it('lists the history tools as read-only, with short descriptions', async () => {
     const c = await connect();
     const r = await c.request('tools/list');
     const tools = (
@@ -157,8 +157,10 @@ describe('MCP server, in process', () => {
       'relay_read',
       'relay_file',
       'relay_handoff',
+      'relay_review_status',
+      'relay_review_submit',
     ]);
-    for (const t of tools) {
+    for (const t of tools.filter((x) => x.name !== 'relay_review_submit')) {
       expect(t.annotations['readOnlyHint']).toBe(true);
       expect(t.description.length).toBeLessThan(300);
     }

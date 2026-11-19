@@ -209,14 +209,19 @@ Rebuilt the index from the journal: 52 events in 48 ms.
 
 ## mcp
 
-Starts the MCP server on stdin and stdout, for coding tools that speak the Model Context Protocol. It serves four read-only tools:
+Starts the MCP server on stdin and stdout, for coding tools that speak the Model Context Protocol. It serves six tools. The first four only read:
 
 - `relay_search`: the same search as `relaybook search`, with `scope` (`project` or `all`), `tool`, `since`, `asof` and `limit` (at most 20).
 - `relay_read`: one passage in full, by the `ref` from a search: the prompt, the reply and every tool call, edit and command in it.
 - `relay_file`: one file's past edits, the sessions that made them, and the commands those sessions ran that name the file.
 - `relay_handoff`: the packet from [handoff.md](handoff.md), with `session`, `tool` and `budget` inputs. When it can't choose, it returns the candidates instead and says to call it again with a session id.
 
-Each call opens the index read-only, so a sync can run at the same time. Nothing but protocol messages goes to stdout.
+The other two are for a second tool that reviews the work:
+
+- `relay_review_status`: open findings for the current project, or one review (`review_id`, and `brief: true` for the brief the builder wrote). At most 50 findings are listed.
+- `relay_review_submit`: files findings for a review: `review_id`, `reviewer`, an optional `head`, and 1 to 50 findings, each with a `severity`, an optional `file` and `line`, and `text`. Sending the same finding again adds nothing. It can't resolve or change a finding. If another process holds the review log, it answers that it is busy, and the call can be repeated.
+
+The four history tools open the index read-only, so a sync can run at the same time. The review tools never touch the index. Nothing but protocol messages goes to stdout.
 
 To add it to Claude Code for one project, `relaybook connect claude-code --write` does it, along with the hooks. To add only the server by hand, run this in the project folder:
 

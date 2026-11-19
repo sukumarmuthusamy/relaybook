@@ -38,7 +38,7 @@ What's in place:
 - Everything a model receives from storage (hook output, MCP results, the clipboard) sits between two boundary lines with a random token, and is labelled as past records, not instructions. The token and the markers are replaced, in any case, wherever they appear inside the text, so a record can't close the block.
 - The packet states what happened and doesn't say what to do next. It has no field for a suggested action.
 - Asks are cut to 400 characters, and the whole packet to a token budget.
-- The MCP tools only read.
+- The MCP tools read, except `relay_review_submit`, which can only add a finding to a review log. No tool resolves, dismisses or deletes a finding, and none writes the index or takes the data folder lock.
 - A packet needs a selected session. When several are close in time, the hook lists them and hands over nothing.
 
 **Not covered:** a model can still choose to follow text it was told is data. The fence lowers the odds and doesn't remove them. A hostile prompt of 400 characters, in the first ask of a session you chose to hand over, can still reach the model.
