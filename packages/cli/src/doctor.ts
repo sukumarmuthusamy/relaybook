@@ -11,13 +11,15 @@ import {
   MIN_NODE,
   MIN_SQLITE,
   readJournalFile,
+  readReviewLog,
+  REVIEW_LIMITS,
   SCHEMA_VERSION,
   sqliteInfo,
   Store,
   StoreError,
 } from '@relaybook/core';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { canonicalPath } from '@relaybook/core';
 import { CONNECT_TOOLS } from './connect/command.ts';
@@ -198,6 +200,91 @@ export function checkLock(home: Home): Check {
   };
 }
 
+/**
+ * The review logs: the folder and every log in it are plain, none is over the size Relaybook
+ * reads, no line is damaged, and the review lock is neither a link nor left behind.
+ */
+export function checkReviews(home: Home): Check {
+  const fix = `Move the file named above out of ${home.reviews}; Relaybook starts a new log. A review's findings stay in the moved file.`;
+  let names: string[];
+  try {
+    const st = lstatSync(home.reviews);
+    if (!st.isDirectory())
+      return {
+        name: 'reviews',
+        level: 'fail',
+        detail: `${home.reviews} is a link or not a folder.`,
+        fix: `Move ${home.reviews} aside; Relaybook creates a new one.`,
+      };
+    names = readdirSync(home.reviews);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT')
+      return { name: 'reviews', level: 'ok', detail: 'No reviews yet.' };
+    return {
+      name: 'reviews',
+      level: 'fail',
+      detail: `${home.reviews} could not be read.`,
+      fix: 'Check the folder permissions.',
+    };
+  }
+  const problems: string[] = [];
+  let level: Level = 'ok';
+  let logs = 0;
+  let damaged = 0;
+  for (const name of names.filter((n) => n.endsWith('.jsonl')).sort()) {
+    logs++;
+    const file = path.join(home.reviews, name);
+    try {
+      const st = lstatSync(file);
+      if (!st.isFile()) {
+        problems.push(`${name} is a link or not a plain file`);
+        level = 'fail';
+      } else if (st.size > REVIEW_LIMITS.logBytes) {
+        problems.push(
+          `${name} is over ${String(REVIEW_LIMITS.logBytes / 1_048_576)} MiB, more than Relaybook reads`,
+        );
+        level = 'fail';
+      } else {
+        const bad = readReviewLog(file, null).bad;
+        if (bad > 0) {
+          damaged += bad;
+          problems.push(`${name} has ${String(bad)} line(s) that can't be read`);
+          if (level === 'ok') level = 'warn';
+        }
+      }
+    } catch {
+      problems.push(`${name} could not be read`);
+      level = 'fail';
+    }
+  }
+  try {
+    const st = lstatSync(home.reviewLock);
+    if (st.isSymbolicLink() || !st.isFile()) {
+      problems.push('the review lock is a link or not a plain file');
+      level = 'fail';
+    } else if (lockState(home.reviewLock) === 'stale') {
+      problems.push(
+        'a writer stopped without releasing the review lock (the next write takes it over)',
+      );
+      if (level === 'ok') level = 'warn';
+    }
+  } catch {
+    // No lock file: nothing is writing.
+  }
+  if (problems.length === 0)
+    return {
+      name: 'reviews',
+      level: 'ok',
+      detail: logs === 0 ? 'No reviews yet.' : `${String(logs)} review log(s), all readable.`,
+    };
+  return {
+    name: 'reviews',
+    level,
+    detail: `${problems.join('; ')}${damaged > 0 ? '. Damaged lines are skipped, the rest is read.' : '.'}`,
+    fix,
+  };
+}
+
 export function checkJournal(home: Home): Check {
   let files = 0;
   let bad = 0;
@@ -319,7 +406,7 @@ export function runDoctor(ctx: Context, platform: NodeJS.Platform = process.plat
     });
   } else {
     checks.push(platform === 'win32' ? checkAcl(home.root) : checkModes(home.root));
-    checks.push(checkLock(home), checkJournal(home));
+    checks.push(checkLock(home), checkReviews(home), checkJournal(home));
     let sources: string[] = [];
     try {
       sources = ctx.adapters().flatMap((a) => a.discover().map((f) => f.path));

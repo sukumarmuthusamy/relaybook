@@ -139,6 +139,7 @@ describe('relaybook, in process', () => {
       'sqlite',
       'permissions',
       'lock',
+      'reviews',
       'journal',
       'cursors',
       'index',

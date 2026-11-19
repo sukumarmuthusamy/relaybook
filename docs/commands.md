@@ -180,14 +180,14 @@ relaybook review dismiss <finding id> --reason "<why>"
 ```
 
 - `request [--to <tool>] [--base <ref>] [--session <id>]` writes a brief and records the request. `--base` is what to compare with (default `main`; a base that doesn't exist is an error, never a guess). The brief gives the branch, the base and the head, which files differ (`git diff --stat`, at most 200 lines), the names of uncommitted files, and, when one session can be picked by the same rules as `handoff`, what it was asked and how its last test ended.
-- The brief goes to `.relaybook/local/REVIEW-<review id>.md` in the repository, in a folder Relaybook creates with its own `.gitignore` holding `*`. Before writing, Relaybook asks git whether that path is ignored. It refuses if it isn't, if either folder is a link or a junction, or if the brief's path is already tracked. A repository whose config could run a program is refused, as with `handoff`. The brief path printed is the real path of the repository, even when you ran the command from a link to it. The git calls of `request` and `resolve` wait up to 10 seconds, where a hook or packet waits one.
+- The brief goes to `.relaybook/local/REVIEW-<review id>.md` in the repository, in a folder Relaybook creates with its own `.gitignore` holding `*`. Before writing, Relaybook asks git whether that path is ignored. It refuses if it isn't, if either folder is a link or a junction, if the brief's own path is a link (even one that points nowhere), or if the brief's path is already tracked. Relaybook also checks that the file it created is inside that folder, and removes it and refuses if it is not. A repository whose config could run a program is refused, as with `handoff`. The brief path printed is the real path of the repository, even when you ran the command from a link to it. The git calls of `request` and `resolve` wait up to 10 seconds, where a hook or packet waits one. Every review command first has git name the project. If git doesn't answer in time, or the repository's config isn't safe to read, the command fails with exit code 1 and reads and writes no review, rather than use the folder path in place of the repository.
 - `list` shows this project's reviews, newest first: the age, the branch, the tool it was asked of, the reviewers that filed findings, and the open, resolved and dismissed counts.
 - `show` prints one review and its findings, grouped by reviewer, with each one's state.
 - `import` files findings from JSON in the shape of `relay_review_submit` (at most 1 MiB), from `--file` or from stdin. `review_id` and `reviewer` may be left out; the reviewer is then `manual`. Sending the same finding again adds nothing.
 - `resolve` marks a finding fixed. With `--commit` the commit must exist in this repository, and the full id is stored.
 - `dismiss` marks a finding as not to be acted on. `--reason` is required.
 
-An id can be shortened to a prefix of 3 or more characters if it's unique. Reviewer names and clients are what the reviewing tool called itself, and nobody checked them. Findings are text from a model. Relaybook masks them when they're stored, removes control characters from them, and prints them with control characters replaced.
+An id can be shortened to a prefix of 3 or more characters if it's unique. Reviewer names and clients are what the reviewing tool called itself, and nobody checked them. Findings are text from a model. Relaybook masks them when they're stored, removes control characters from them, and prints them with control characters replaced. What `list`, `show` and `--json` print is masked again with the rules in force then, so a rule added after a finding was stored covers it, and escape sequences, control characters and bidirectional characters are removed from it.
 
 ```
 $ relaybook review list
@@ -207,7 +207,7 @@ codex (self-reported; client codex-mcp-client): 1 medium, 1 low
   [medium] rSSJN50H8-66e5ecd54c no file (open) probe finding: no tests for div
 ```
 
-Review logs live in the data folder, under `reviews/`, one file per project. Writing to one takes its own lock, so filing findings never waits for a sync. A busy log gives exit code 3.
+Review logs live in the data folder, under `reviews/`, one file per project. Writing to one takes its own lock, so filing findings never waits for a sync. A busy log gives exit code 3. A log can reach 8 MiB. A write that would take it past that is refused whole: nothing is written, the log stays as it was, and the message says to move the file aside to start a new log. A lock file that is a link in place of a plain file is refused.
 
 ## status
 
@@ -226,7 +226,7 @@ The first line of the real output, left out here, is the data folder's path.
 
 ## doctor
 
-Checks the setup and prints one fix line for each problem: the Node version, SQLite and FTS5, the data folder's permissions, the writer lock, the journal, the sync cursors, the index schema, the hook spool and error log, unfinished `connect` backups, and whether `connect` has been run for each tool in this project.
+Checks the setup and prints one fix line for each problem: the Node version, SQLite and FTS5, the data folder's permissions, the writer lock, the review logs and their lock (plain files, under 8 MiB, every line readable), the journal, the sync cursors, the index schema, the hook spool and error log, unfinished `connect` backups, and whether `connect` has been run for each tool in this project.
 
 ```
 $ relaybook doctor
