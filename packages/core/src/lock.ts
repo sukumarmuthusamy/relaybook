@@ -6,9 +6,21 @@
 
 import { execFile, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { closeSync, linkSync, openSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
+import {
+  closeSync,
+  fstatSync,
+  linkSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
 import path from 'node:path';
 import { errorCode, ensureDir, FILE_MODE, writeAll } from './fsutil.ts';
+import { pathKey } from './paths.ts';
 
 export interface LockInfo {
   pid: number;
@@ -29,6 +41,22 @@ export class LockBusyError extends Error {
     this.holder = holder;
   }
 }
+
+/**
+ * The lock path is a link, a junction or something that isn't a plain file. A lock is never
+ * made through one: on Windows, creating a file through a dangling link creates its target.
+ */
+export class LockUnsafeError extends Error {
+  readonly file: string;
+  constructor(file: string, what: string) {
+    super(`The lock file ${file} is ${what}, so no lock was taken.`);
+    this.name = 'LockUnsafeError';
+    this.file = file;
+  }
+}
+
+/** How many times in a row a lock that vanished is retried without waiting. */
+const MAX_VANISHED = 20;
 
 /** How far apart two readings of one process's start time may be. */
 const START_TOLERANCE_MS = 5_000;
@@ -190,7 +218,21 @@ export interface Lock {
   release(): void;
 }
 
+/** What is wrong with the lock path (a link, a folder, a device), or null when it is a plain file or absent. */
+function unsafeKind(file: string): string | null {
+  let st;
+  try {
+    st = lstatSync(file);
+  } catch {
+    return null;
+  }
+  if (st.isSymbolicLink()) return 'a link';
+  return st.isFile() ? null : 'not a plain file';
+}
+
 function tryCreate(file: string, info: LockInfo): boolean {
+  const bad = unsafeKind(file);
+  if (bad !== null) throw new LockUnsafeError(file, bad);
   let fd: number;
   try {
     fd = openSync(file, 'wx', FILE_MODE);
@@ -199,9 +241,26 @@ function tryCreate(file: string, info: LockInfo): boolean {
     throw err;
   }
   try {
+    // A link put in place after the check above could have sent the creation elsewhere
+    // (Windows follows a dangling link). It is caught here, before anything is written.
+    let at: string;
+    let dir: string;
+    try {
+      at = realpathSync.native(file);
+      dir = realpathSync.native(path.dirname(file));
+    } catch {
+      throw new LockUnsafeError(file, 'not where it should be');
+    }
+    if (pathKey(path.dirname(at)) !== pathKey(dir) || fstatSync(fd).size !== 0) {
+      closeSync(fd);
+      fd = -1;
+      // It was just created here, empty, so it is ours to remove.
+      if (pathKey(at) !== pathKey(path.join(dir, path.basename(file)))) rmSync(at, { force: true });
+      throw new LockUnsafeError(file, 'a link to somewhere else');
+    }
     writeAll(fd, Buffer.from(JSON.stringify(info)));
   } finally {
-    closeSync(fd);
+    if (fd >= 0) closeSync(fd);
   }
   return true;
 }
@@ -240,13 +299,16 @@ export function acquireLock(file: string, options: LockOptions = {}): Lock {
     token: randomBytes(12).toString('hex'),
   };
   const deadline = Date.now() + (options.waitMs ?? 0);
+  let vanished = 0;
   for (;;) {
     if (tryCreate(file, info)) break;
     let seen: string;
     try {
       seen = readFileSync(file, 'utf8');
     } catch (err) {
-      if (errorCode(err) === 'ENOENT') continue;
+      // The lock vanished between two calls: try again at once, but only a few times in a row,
+      // so a path that keeps failing in this way can't spin until the end of time.
+      if (errorCode(err) === 'ENOENT' && ++vanished <= MAX_VANISHED) continue;
       if (Date.now() >= deadline) throw new LockBusyError(null);
       pause(100);
       continue;
@@ -345,13 +407,14 @@ export async function acquireLockAsync(
   const deadline = Date.now() + (options.waitMs ?? ASYNC_LOCK_WAIT_MS);
   const poll = options.pollMs ?? 50;
   const checked = new Set<string>();
+  let vanished = 0;
   for (;;) {
     if (tryCreate(file, info)) break;
     let seen: string;
     try {
       seen = readFileSync(file, 'utf8');
     } catch (err) {
-      if (errorCode(err) === 'ENOENT') continue;
+      if (errorCode(err) === 'ENOENT' && ++vanished <= MAX_VANISHED) continue;
       if (Date.now() >= deadline) throw new LockBusyError(null);
       await sleep(poll);
       continue;

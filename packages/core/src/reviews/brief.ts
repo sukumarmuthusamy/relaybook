@@ -373,8 +373,26 @@ export async function isIgnored(
   return (await git(top, ['check-ignore', '-q', '--', file])) !== null;
 }
 
-/** Creates the brief with `wx`, so an existing file is never written over. */
+/**
+ * Creates the brief with `wx`, so an existing file is never written over. A link, a junction
+ * or a folder at the path is refused: on Windows, creating a file through a dangling link
+ * creates its target, which could be a tracked file or a place outside the repository. A link
+ * put there between the check and the creation is caught before anything is written.
+ */
 export function writeBriefFile(file: string, text: string): 'written' | 'exists' {
+  const refuse = (): ReviewError =>
+    invalid(
+      `${file} is a link or not a plain file, so the brief was not written.`,
+      'Remove it (or move it aside) and run the command again.',
+    );
+  try {
+    const st = lstatSync(file);
+    if (st.isSymbolicLink() || !st.isFile()) throw refuse();
+    return 'exists';
+  } catch (err) {
+    if (err instanceof ReviewError) throw err;
+    if (errorCode(err) !== 'ENOENT') throw refuse();
+  }
   let fd: number;
   try {
     fd = openSync(file, 'wx', 0o600);
@@ -383,11 +401,26 @@ export function writeBriefFile(file: string, text: string): 'written' | 'exists'
     throw err;
   }
   try {
+    let at: string;
+    let dir: string;
+    try {
+      at = realpathSync.native(file);
+      dir = realpathSync.native(path.dirname(file));
+    } catch {
+      throw refuse();
+    }
+    if (pathKey(path.dirname(at)) !== pathKey(dir)) {
+      closeSync(fd);
+      fd = -1;
+      // Just created here, still empty: remove what was made, write nothing.
+      rmSync(at, { force: true });
+      throw refuse();
+    }
     const buf = Buffer.from(text, 'utf8');
-    let at = 0;
-    while (at < buf.length) at += writeSync(fd, buf, at, buf.length - at);
+    let done = 0;
+    while (done < buf.length) done += writeSync(fd, buf, done, buf.length - done);
   } finally {
-    closeSync(fd);
+    if (fd >= 0) closeSync(fd);
   }
   return 'written';
 }
@@ -428,9 +461,14 @@ export async function requestReview(env: ReviewEnv, o: RequestOptions): Promise<
     // An id the masker would change can't be stored as it is.
     if (env.masker.mask(rid) !== rid) continue;
     const briefPath = path.join(local, `REVIEW-${rid}.md`);
-    if (!(await isIgnored(top, briefPath, git)))
+    // The brief and the folder's own .gitignore must both be ignored: a .gitignore that
+    // lists only some files would leave itself, or a later file, showing in git status.
+    if (
+      !(await isIgnored(top, briefPath, git)) ||
+      !(await isIgnored(top, path.join(local, '.gitignore'), git))
+    )
       throw invalid(
-        'Git does not ignore .relaybook/local/, so the brief was not written.',
+        'Git does not ignore everything in .relaybook/local/, so the brief was not written.',
         'Remove the entries in .relaybook/local/.gitignore that un-ignore files, and make sure no file in it is tracked (`git rm --cached`).',
       );
     const done = await appendReviewRecords<RequestResult | null>(env, (log) => {

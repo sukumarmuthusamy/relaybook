@@ -418,3 +418,90 @@ describe('renderBrief', () => {
     expect(text).not.toContain(esc);
   });
 });
+
+describe('a link where the brief itself goes', () => {
+  /** A file link, which a dangling target makes dangerous on Windows. False without the privilege. */
+  const fileLink = (target: string, at: string): boolean => {
+    try {
+      symlinkSync(target, at, 'file');
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const local = (): string => path.join(repo, '.relaybook', 'local');
+  const prepare = (): void => {
+    mkdirSync(local(), { recursive: true });
+    writeFileSync(path.join(local(), '.gitignore'), '*\n');
+  };
+
+  realGit(
+    'refuses a dangling link at the brief path, and creates nothing at its target',
+    async () => {
+      prepare();
+      const leaked = path.join(repo, 'LEAKED_TO_GIT.md');
+      if (!fileLink(leaked, path.join(local(), `REVIEW-${RID}.md`))) return;
+      await expect(ask({ newRid: () => RID })).rejects.toMatchObject({ code: 'invalid' });
+      expect(existsSync(leaked)).toBe(false);
+      expect(g(repo, 'status', '--porcelain').trim()).toBe('');
+      expect(log().reviews).toEqual([]);
+    },
+  );
+
+  realGit('refuses a link to a tracked file, and leaves that file alone', async () => {
+    prepare();
+    const tracked = path.join(repo, 'a.txt');
+    if (!fileLink(tracked, path.join(local(), `REVIEW-${RID}.md`))) return;
+    await expect(ask({ newRid: () => RID })).rejects.toMatchObject({ code: 'invalid' });
+    expect(readFileSync(tracked, 'utf8')).toBe('one\n');
+    expect(g(repo, 'status', '--porcelain').trim()).toBe('');
+  });
+
+  realGit('refuses a junction at the brief path, and writes nothing through it', async () => {
+    prepare();
+    const elsewhere = path.join(root, 'elsewhere');
+    mkdirSync(elsewhere);
+    try {
+      symlinkSync(elsewhere, path.join(local(), `REVIEW-${RID}.md`), 'junction');
+    } catch {
+      return;
+    }
+    await expect(ask({ newRid: () => RID })).rejects.toMatchObject({ code: 'invalid' });
+    expect(filesIn(elsewhere)).toEqual([]);
+  });
+
+  realGit('keeps an existing brief of that name, and picks another id', async () => {
+    prepare();
+    writeFileSync(path.join(local(), `REVIEW-${RID}.md`), 'mine');
+    const ids = [RID, RID2];
+    const r = await ask({ newRid: () => ids.shift() ?? RID2 });
+    expect(r.rid).toBe(RID2);
+    expect(readFileSync(path.join(local(), `REVIEW-${RID}.md`), 'utf8')).toBe('mine');
+  });
+
+  realGit('refuses a .gitignore in the folder that does not ignore itself', async () => {
+    mkdirSync(local(), { recursive: true });
+    const own = path.join(local(), '.gitignore');
+    writeFileSync(own, 'REVIEW-*.md\n');
+    await expect(ask()).rejects.toMatchObject({
+      code: 'invalid',
+      message: expect.stringContaining('does not ignore') as unknown,
+    });
+    // Nothing was written, and the file was not rewritten to hide the problem.
+    expect(readFileSync(own, 'utf8')).toBe('REVIEW-*.md\n');
+    expect(filesIn(local())).toEqual(['.gitignore']);
+  });
+
+  realGit(
+    'leaves git status clean after a request: the brief and the .gitignore are both ignored',
+    async () => {
+      const r = await ask();
+      expect(existsSync(r.briefPath)).toBe(true);
+      expect(g(repo, 'status', '--porcelain').trim()).toBe('');
+      expect(g(repo, 'check-ignore', '-v', path.join(local(), '.gitignore'))).toContain(
+        '.gitignore',
+      );
+      expect(g(repo, 'check-ignore', '-v', r.briefPath)).toContain('.gitignore');
+    },
+  );
+});
