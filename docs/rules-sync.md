@@ -15,7 +15,7 @@ Tools: claude-code, codex. No tool file was touched.
 Write the rules in it, then run `relaybook rules sync` to see what would change.
 ```
 
-The root is the first folder upward from where you run it that has a `.git` entry. If there is none, it's the current folder. The other commands walk up from where you run them and stop after the first folder with a `.git` entry, so a rules file in a parent of a nested repository isn't used by accident.
+The root is the first folder upward from where you run it that has a `.git` entry. If there is none, it's the current folder. The other commands walk up from where you run them and stop after the first folder with a `.git` entry, so a rules file in a parent of a nested repository isn't used by accident. Relaybook's own data folder (`~/.relaybook` or `RELAYBOOK_HOME`) is never taken for a project's `.relaybook`, so running a command in a folder with no git above it can't pick it up, and `init` refuses to put a source there.
 
 Write the rules in `.relaybook/rules.md`, then run `sync` with no options. It shows what would change and writes nothing.
 
@@ -72,7 +72,7 @@ Text only AGENTS.md gets.
 <!-- relaybook:end-only -->
 ```
 
-Relaybook refuses a source that is over 256 KiB, isn't valid UTF-8, holds a NUL, an escape character or another control character other than tab and line breaks, or holds a bidirectional control character (that includes the left-to-right and right-to-left marks). It also refuses a line with `relaybook:start`, `relaybook:end` or `relaybook:hash` in it, and a rendered body that leaves a code fence open. Each error names the line and column.
+Relaybook refuses a source that is over 256 KiB, isn't valid UTF-8, holds a NUL, an escape character or another control character other than tab and line breaks, or holds a bidirectional control character (that includes the left-to-right and right-to-left marks). It also refuses a line with `relaybook:start`, `relaybook:end` or `relaybook:hash` in it, in any letter case, a line that starts like a Relaybook comment but isn't a tool section line, even in a code block, and a rendered body that leaves a code fence open. Each error names the line and column.
 
 The source is scanned for secrets with the same rules that mask stored data. A hit is a warning with the rule and the line number; the match itself is never printed, and the file isn't changed. Rules sync copies the text as written, so a secret in the source ends up in the tool files too. Take it out.
 
@@ -113,13 +113,15 @@ When a block exists, only the bytes from the start marker line to the end marker
 | `hand-edited` | Someone changed the text between the markers.                           | Refused; `--force` only. |
 | `malformed`   | The markers can't be trusted.                                           | Always refused.          |
 
-Relaybook looks for the markers as whole lines, ignoring a trailing carriage return and a leading byte order mark. Outside the block it follows Markdown code fences, so a fenced example of the markers in your own notes isn't mistaken for a block. Inside the block, fences are ignored. The block is refused as `malformed` when:
+Relaybook looks for the markers as whole lines, ignoring a trailing carriage return and a leading byte order mark. Outside the block it follows Markdown code fences, so a fenced example of the markers in your own notes isn't mistaken for a block. Inside the block, the first end marker line ends it, whatever fences are in between. The block is refused as `malformed` when:
 
 - there are two starts, a start without an end, or an end before any start;
 - the hash line isn't the line right after the start, or isn't well formed;
 - the block holds a git conflict line;
+- the block holds a second start marker, a second hash line or any other line that looks like a Relaybook marker (a tool section line in a fenced example is fine), or leaves a code fence open. A block Relaybook wrote never does, so this means the end marker was deleted or retyped and the next end marker belongs to something else. Without this check, a forced sync would replace your own text between the two;
 - a line outside a fence begins `<!-- relaybook:` (any case or spacing) but isn't an exact marker;
-- an exact marker line exists anywhere in the file, but no live block was found. That is what an unclosed code fence above the block looks like, and it's refused so that a second block is never added.
+- an exact marker line exists anywhere in the file, but no live block was found. That is what an unclosed code fence above the block looks like, and it's refused so that a second block is never added;
+- a code fence after the block is never closed and holds a marker line. A fenced example of the markers is fine when the fence closes.
 
 A tool file over 1 MiB, one that isn't valid UTF-8 or one with a NUL is refused as well. So is a file whose name differs from the expected one only by case (`claude.md`): the fix line says to rename it.
 
@@ -251,7 +253,7 @@ The hook needs `relaybook` and `git` on `PATH`. If `relaybook` isn't found, the 
 
 ## Doctor
 
-`relaybook doctor` has two rules checks. `rules` looks at the project you're in: it passes when there's no source here or every enabled tool is in sync, warns (`relaybook rules sync --write`) on drift or a stale block in a tool that isn't enabled, and fails on a malformed block or an invalid source. `rules writes` fails when the data folder holds a `failed` record or an intent file left by an interrupted write, and lists each with the command to copy its backup back.
+`relaybook doctor` has two rules checks. `rules` looks at the project you're in: it passes when there's no source here or every enabled tool is in sync, warns (`relaybook rules sync --write`) on drift or a stale block in a tool that isn't enabled, and fails on a malformed block or an invalid source. Like every `doctor` line, what these two print is masked and has control characters removed, in the plain and the `--json` output, because they quote your files. `rules writes` fails when the data folder holds a `failed` record or an intent file left by an interrupted write, and lists each with the command to copy its backup back.
 
 ## Limits
 
