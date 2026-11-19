@@ -421,20 +421,37 @@ function paired(args: {
     const hookEnv = envFor(f.root, { RELAYBOOK_HOOK_SYNC: '0' });
     const bareEnv = envFor(path.join(args.dir, 'bare'), {});
     const stdin = call('SessionStart', f.work, { source: 'startup' });
-    const once = (argv: string[], env: NodeJS.ProcessEnv, input: string): number => {
+    // A run that failed, or a session start that printed nothing, is not a measurement of the
+    // hook doing its work, so it stops the run instead of entering the numbers.
+    const once = (
+      argv: string[],
+      env: NodeJS.ProcessEnv,
+      input: string,
+      expectOutput = false,
+    ): number => {
       const t0 = performance.now();
-      spawnSync(process.execPath, argv, {
+      const r = spawnSync(process.execPath, argv, {
         env,
         input,
         encoding: 'utf8',
         windowsHide: true,
         maxBuffer: 1 << 20,
       });
-      return performance.now() - t0;
+      const ms = performance.now() - t0;
+      if (r.status !== 0)
+        throw new Error(`paired run exited ${String(r.status)}: ${argv.slice(0, 3).join(' ')}`);
+      if (expectOutput && r.stdout.trim() === '')
+        throw new Error('paired session start printed nothing: the store has no handoff to give');
+      return ms;
     };
+    const hookOnce = (): number =>
+      once([HOOK, 'claude-code', 'SessionStart'], hookEnv, stdin, true);
     assertIsolated(hookEnv);
     assertIsolated(bareEnv);
-    once([HOOK, 'claude-code', 'SessionStart'], hookEnv, stdin); // warm-up
+    // Warm-ups: the hook (disk cache, module cache) and bare node, so neither side's first
+    // run lands inside a block.
+    hookOnce();
+    once(['-e', ''], bareEnv, '');
     const blocks: PairedBlock[] = [];
     for (let b = 0; b < args.blocks; b++) {
       const busyBefore = busyPercent(500);
@@ -446,9 +463,9 @@ function paired(args: {
         let y: number;
         if (i % 2 === 0) {
           x = once(['-e', ''], bareEnv, '');
-          y = once([HOOK, 'claude-code', 'SessionStart'], hookEnv, stdin);
+          y = hookOnce();
         } else {
-          y = once([HOOK, 'claude-code', 'SessionStart'], hookEnv, stdin);
+          y = hookOnce();
           x = once(['-e', ''], bareEnv, '');
         }
         bare.push(x);
@@ -472,6 +489,26 @@ function paired(args: {
     out.push({ store: label, blocks });
   }
   return out;
+}
+
+/** One printed line per row. Every row but bare node shows its overhead; judged rows add the gate. */
+export function rowLine(r: Row): string {
+  const overhead =
+    r.overhead === null || r.name === 'bare node' ? '' : `  +${String(r.overhead)} over bare`;
+  const gate =
+    r.gate === null
+      ? overhead === ''
+        ? ''
+        : '  reported'
+      : `  gate ${r.ok === null ? 'reported' : r.ok ? 'met' : 'MISSED'}`;
+  const retry =
+    r.retry === undefined
+      ? ''
+      : `  (first run; second run p95 ${String(r.retry.p95)}, +${String(r.retry.overhead)})`;
+  return (
+    `${r.name.padEnd(58)} p50 ${String(r.p50).padStart(6)}  p95 ${String(r.p95).padStart(6)}  max ${String(r.max).padStart(6)}` +
+    `${overhead}${gate}${retry}  out ${String(r.stdoutChars)} chars  exit ${r.exits.join(',')}`
+  );
 }
 
 function main(): number {
