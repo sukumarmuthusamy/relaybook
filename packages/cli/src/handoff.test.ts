@@ -1,4 +1,13 @@
-import { estimateTokens, OPEN } from '@relaybook/core';
+import {
+  appendReviewRecords,
+  estimateTokens,
+  homeAt,
+  Masker,
+  OPEN,
+  ProjectResolver,
+  recordBase,
+} from '@relaybook/core';
+import type { ReviewEnv } from '@relaybook/core';
 import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -249,5 +258,70 @@ describe('search --limit', () => {
       expect(r.err).toContain('--limit takes a number from 1 to 50');
     }
     expect((await run(['search', 'calc', '--limit', '50'])).code).toBe(EXIT.ok);
+  });
+});
+
+describe('relaybook handoff with open review findings', () => {
+  it('ends the packet with the findings, and leaves out the resolved ones', async () => {
+    const dir = path.join(root, 'with-reviews');
+    cpSync(path.join(root, 'home'), dir, { recursive: true });
+    const masker = new Masker();
+    const project = masker.mask(new ProjectResolver().resolve(DEMO).id);
+    const renv: ReviewEnv = {
+      home: homeAt(dir),
+      masker,
+      project,
+      now: () => Date.UTC(2026, 10, 17),
+    };
+    const rid = 'rABCDEFGH';
+    const entry = (n: number, severity: 'high' | 'low', text: string) => ({
+      fid: `${rid}-${n.toString(16).padStart(10, '0')}`,
+      severity,
+      file: 'src/x.ts',
+      line: n,
+      text,
+    });
+    const open = entry(1, 'high', 'null deref in parse');
+    const done = entry(2, 'low', 'fixed already');
+    await appendReviewRecords(renv, () => ({
+      records: [
+        {
+          ...recordBase(renv, rid),
+          kind: 'review.request',
+          project,
+          branch: 'feature/x',
+          base: { ref: 'main', sha: 'a'.repeat(40) },
+          head: 'b'.repeat(40),
+          dirty: false,
+          from: null,
+          toTool: 'codex',
+          briefPath: '/work/.relaybook/local/REVIEW.md',
+          brief: '# brief',
+        },
+        {
+          ...recordBase(renv, rid),
+          kind: 'review.findings',
+          reviewer: 'codex',
+          client: 'c',
+          findings: [open, done],
+        },
+        { ...recordBase(renv, rid), kind: 'finding.resolve', fid: done.fid, commit: null },
+      ],
+      result: undefined,
+    }));
+    const saved = env;
+    env = { ...env, RELAYBOOK_HOME: dir };
+    try {
+      const r = await run(['handoff']);
+      expect(r.code).toBe(EXIT.ok);
+      expect(r.out).toContain(`Source: claude-code session ${NEWEST}`);
+      expect(r.out.trimEnd().split('\n').slice(-2)).toEqual([
+        'Open review findings: 1 high',
+        '- [high] src/x.ts:1 (branch feature/x) null deref in parse',
+      ]);
+      expect(r.out).not.toContain('fixed already');
+    } finally {
+      env = saved;
+    }
   });
 });
