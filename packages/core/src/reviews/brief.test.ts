@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -102,7 +103,10 @@ describe('requestReview', () => {
   realGit('writes an ignored brief and records the request', async () => {
     const r = await ask();
     const local = path.join(repo, '.relaybook', 'local');
-    expect(path.dirname(r.briefPath)).toBe(path.join(repo, '.relaybook', 'local'));
+    // The brief's path is the real one: a temp folder can sit behind a symlink (macOS) or a short name (Windows).
+    expect(path.dirname(r.briefPath)).toBe(
+      path.join(realpathSync.native(repo), '.relaybook', 'local'),
+    );
     expect(path.basename(r.briefPath)).toBe(`REVIEW-${r.rid}.md`);
     const text = readFileSync(r.briefPath, 'utf8');
     expect(text).toBe(r.record.brief);
