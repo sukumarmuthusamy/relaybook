@@ -75,12 +75,19 @@ Parsers count bad lines and unknown records instead of throwing. A compressed Co
 
 **Not covered:** a transcript that's valid but huge in some way no test has tried. A sync that fails on one file counts the error and goes on.
 
+### 8. `rules` changes a file it shouldn't
+
+`rules sync --write` edits `CLAUDE.md` and `AGENTS.md` in a project. It changes only the bytes from its start marker to its end marker, or appends a block, and a property test checks that the bytes outside stay equal. It finds the block as whole lines and follows Markdown code fences, and when anything about the markers is ambiguous (two starts, no end, a marker in an unclosed fence, a conflict line) it refuses and writes nothing. A block someone edited by hand isn't overwritten without `--force`. It refuses a link, a junction, a dangling link, a folder or a path that resolves outside the project, takes a lock in the data folder, backs up every file, and puts the files back in reverse order if a write fails. `check` reads only and starts no git process, so a hostile `.git/config` can't make it run anything.
+
+**Not covered:** the write is checked by re-reading the file just before the rename, not by an atomic compare-and-swap; a program that writes the file in that instant can lose. The source's secrets are warned about, not removed.
+
 ## What a reviewer should read first
 
 1. `packages/core/src/fence.ts` and its tests, for threat 2.
 2. `packages/core/src/handoff/git.ts` and `packages/core/src/gitexe.ts`, for threat 3.
 3. `packages/cli/src/connect/`, for threat 4.
 4. `packages/hooks/src/`, for threat 5.
+5. `packages/cli/src/rules/block.ts`, `classify.ts` and `engine.ts`, for threat 8.
 
 ## Limits
 

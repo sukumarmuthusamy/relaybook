@@ -52,7 +52,9 @@ The entry a coding tool runs for a hook: `node hook.js <tool> <event>`, JSON on 
 
 ### `@relaybook/cli`
 
-The `relaybook` command. It parses arguments with `node:util`, builds a context (the data folder, config, masker, log, adapters), runs one command, and maps errors to exit codes. `doctor` lives here, because it checks the machine as much as the data. So do `connect` and `disconnect` (`connect/`), which read and write one project's tool files and nothing else. See [commands.md](commands.md).
+The `relaybook` command. It parses arguments with `node:util`, builds a context (the data folder, config, masker, log, adapters), runs one command, and maps errors to exit codes. `doctor` lives here, because it checks the machine as much as the data. So do `connect` and `disconnect` (`connect/`), which read and write one project's tool files and nothing else, and `rules` (`rules/`), which keeps a project's `CLAUDE.md` and `AGENTS.md` in step with one source file. See [commands.md](commands.md) and [rules-sync.md](rules-sync.md).
+
+`rules/` is plain functions over text and a small write engine. The text modules (`source`, `render`, `block`, `classify`, `pull`) do no file I/O. `root` finds the project and checks its paths, `engine` plans and writes through the `connect` file helpers, and `command` is the CLI surface. It starts no git process, and nothing in `core`, `hooks` or `mcp` imports it; the hook bundle holds none of its code.
 
 ## The index
 
@@ -133,4 +135,4 @@ The gates compare a hook run to a bare `node -e ""` started the same way, as p95
 - The journal is never compacted.
 - Search is keyword search: no stemming, no embeddings.
 - A handoff lists what happened. It doesn't summarize, and it can't tell why a session ended unless a hook field says so.
-- Rules sync isn't built yet.
+- Rules sync covers two tools, `CLAUDE.md` and `AGENTS.md` in the project root. See [rules-sync.md](rules-sync.md#limits).

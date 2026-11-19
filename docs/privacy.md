@@ -18,6 +18,7 @@ Everything lives in one data folder, `RELAYBOOK_HOME` or `~/.relaybook`:
 | `logs/hook.jsonl`                | One line per hook failure: the time, the tool, the event and a short code.            |
 | `spool/<tool>.jsonl`             | Stop lines from hooks, waiting for the next sync. Emptied by it.                      |
 | `connect/`                       | What `connect` changed in a project, and a backup of each file it changed.            |
+| `rules-sync/`                    | A lock, and while a rules write runs, its backups and a record of what it will do.    |
 | `config.json`                    | Your settings, if you made any.                                                       |
 
 The journal keeps these events from each session: its start (working folder, model, branch), your prompts, the model's replies, tool calls, file edits, shell commands and token counts.
@@ -59,6 +60,12 @@ A handoff packet is built from the index, from the newest lines of one transcrip
 - **The clipboard.** `relaybook handoff --copy` puts the masked, fenced packet on the clipboard, which other programs can read. Nothing else puts anything there.
 
 A packet carries your prompts, which can include secrets with no recognisable shape, the same as the journal does. If you hand a packet to a different tool, you're sending that tool the text of your own earlier prompts.
+
+## Rules sync
+
+`relaybook rules` copies the text of `.relaybook/rules.md` into `CLAUDE.md` and `AGENTS.md`. That text is yours; it isn't taken from a session. It's scanned for secrets with the masking rules, and a hit is a warning with the rule and the line number. The match isn't printed, and the file isn't changed, so a secret in the source is copied to the tool files. What `rules` prints, diffs included, is masked before it is shown.
+
+A write backs up the files it will change into `rules-sync/` in the data folder and deletes the backups when it succeeds. A backup stays when a put-back fails, and when `--force` discarded a hand edit (the five newest are kept). Those backups hold the text of your project's rules files as they were, unmasked, because they're copies of files you wrote. `relaybook doctor` reports one that was left behind. Rules sync keeps no session text and logs no rule text.
 
 ## Keeping a session off the record
 

@@ -1,6 +1,6 @@
 # Commands
 
-Relaybook has one command, `relaybook`, with eleven subcommands. Every subcommand takes `--json` for output a script can read, and `--help`.
+Relaybook has one command, `relaybook`, with twelve subcommands. Every subcommand takes `--json` for output a script can read, and `--help`.
 
 There's no published package yet. To run it from a checkout:
 
@@ -209,6 +209,24 @@ codex (self-reported; client codex-mcp-client): 1 medium, 1 low
 
 Review logs live in the data folder, under `reviews/`, one file per project. Writing to one takes its own lock, so filing findings never waits for a sync. A busy log gives exit code 3. A log can reach 8 MiB. A write that would take it past that is refused whole: nothing is written, the log stays as it was, and the message says to move the file aside to start a new log. A lock file that is a link in place of a plain file is refused.
 
+## rules
+
+Keeps one rules file, `.relaybook/rules.md`, in step with the rules file of each coding tool (`CLAUDE.md` for Claude Code, `AGENTS.md` for Codex) as a block between markers. [rules-sync.md](rules-sync.md) explains the format, the states and what a write does.
+
+```bash
+relaybook rules init [--targets claude-code,codex]
+relaybook rules sync [--write] [--force] [--target <id>]
+relaybook rules diff [--pull <id> [--write] [--force]]
+relaybook rules check
+```
+
+- `init` creates `.relaybook/rules.md` in the project root and touches no tool file. It refuses if the file already exists.
+- `sync` shows what would change in each tool's file and writes nothing. `--write` makes the changes. A block that was edited by hand is refused unless you add `--force`, which keeps a backup. `--target` limits it to one tool.
+- `diff` shows how each tool's block differs from the source. `diff --pull <id>` shows the change that would take that tool's text back into `rules.md`, and `--write` makes it.
+- `check` only reads, takes no lock and starts no git process. It's meant for a pre-commit hook and a CI step; exit codes are below.
+
+`sync --write` and `diff --pull --write` take a lock in the data folder, so a busy one gives exit code 3. `check` exits 0 when every enabled tool is in sync, 4 when one isn't, 1 when the source is missing or invalid or a path isn't safe, and 2 for bad arguments.
+
 ## status
 
 What's stored, the last sync and the errors logged in the last day.
@@ -278,13 +296,13 @@ That writes `.mcp.json` in the folder, and Claude Code asks you to approve the s
 
 ## Exit codes
 
-| Code | Meaning                                                                                                   |
-| ---- | --------------------------------------------------------------------------------------------------------- |
-| 0    | Done.                                                                                                     |
-| 1    | It failed: a missing index, a bad config file, an unreadable data folder. The message says how to fix it. |
-| 2    | The command line was wrong: an unknown command or option, or a bad value.                                 |
-| 3    | Another Relaybook command is writing to the data folder. Wait for it to finish and run the command again. |
-| 4    | `doctor` found a problem it marks FAIL. Warnings alone exit 0.                                            |
+| Code | Meaning                                                                                                        |
+| ---- | -------------------------------------------------------------------------------------------------------------- |
+| 0    | Done.                                                                                                          |
+| 1    | It failed: a missing index, a bad config file, an unreadable data folder. The message says how to fix it.      |
+| 2    | The command line was wrong: an unknown command or option, or a bad value.                                      |
+| 3    | Another Relaybook command is writing to the data folder. Wait for it to finish and run the command again.      |
+| 4    | `doctor` found a problem it marks FAIL, or `rules check` found a tool file out of step. Warnings alone exit 0. |
 
 Errors go to stderr as two lines, what happened and how to fix it:
 
