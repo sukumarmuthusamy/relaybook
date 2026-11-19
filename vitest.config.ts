@@ -4,19 +4,41 @@ import { defineConfig } from 'vitest/config';
 // source, so tests run against the code without a build step first.
 const conditions = ['source'];
 
+const INCLUDE = [
+  'packages/*/src/**/*.test.ts',
+  'spikes/sqlite/**/*.test.ts',
+  'spikes/startup/**/*.test.ts',
+  'scripts/**/*.test.ts',
+  'bench/**/*.test.ts',
+];
+// Dot-directories hold local tool state and scratch clones, never tests.
+const EXCLUDE = ['**/node_modules/**', '**/dist/**', '**/.*/**'];
+
 export default defineConfig({
   resolve: { conditions },
   ssr: { resolve: { conditions } },
   test: {
-    include: [
-      'packages/*/src/**/*.test.ts',
-      'spikes/sqlite/**/*.test.ts',
-      'spikes/startup/**/*.test.ts',
-      'scripts/**/*.test.ts',
-      'bench/**/*.test.ts',
+    // Two projects: most tests run in parallel; wall-clock budgets (*.serial.test.ts) run one file
+    // at a time, so load from other files can't push them over a time limit.
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'parallel',
+          include: INCLUDE,
+          exclude: [...EXCLUDE, '**/*.serial.test.ts'],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'serial',
+          include: ['packages/*/src/**/*.serial.test.ts'],
+          exclude: EXCLUDE,
+          fileParallelism: false,
+        },
+      },
     ],
-    // Dot-directories hold local tool state and scratch clones, never tests.
-    exclude: ['**/node_modules/**', '**/dist/**', '**/.*/**'],
     testTimeout: 20_000,
     coverage: {
       provider: 'v8',
