@@ -156,12 +156,16 @@ describe('acquireLockAsync', () => {
     try {
       const lock = await acquireLockAsync(file, { waitMs: 10_000 });
       lock.release();
+      // Let the timer run once more: after a blocked wait, the late tick is where the gap shows.
+      await new Promise((resolve) => setTimeout(resolve, 30));
     } finally {
       clearInterval(ticker);
     }
-    // A thread stuck in Atomics.wait or a synchronous PowerShell would show as one gap of a
-    // few hundred milliseconds. Timers firing late under load stay well below this.
-    expect(worst).toBeLessThan(250);
+    // A thread stuck in Atomics.wait or a synchronous PowerShell would show as one gap as long
+    // as the wait itself, here about 1.5 seconds, because nothing else runs meanwhile. Timers
+    // firing late on a busy CI machine reached 294 ms once (macOS, Node 26), so the bound sits
+    // between that and the blocked case.
+    expect(worst).toBeLessThan(900);
   });
 
   it('reads the start time of a running process without blocking', async () => {
