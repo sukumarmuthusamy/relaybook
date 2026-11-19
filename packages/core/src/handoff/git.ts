@@ -5,6 +5,7 @@
 // call has a short timeout and an output cap. Anything that fails gives null, which the
 // packet shows as "not available".
 
+import type { ExecFileException, ExecFileOptionsWithStringEncoding } from 'node:child_process';
 import { execFile } from 'node:child_process';
 import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -217,12 +218,21 @@ export function repoConfigRisk(cwd: string): string | null {
   }
 }
 
+/** Starts a program and calls back with what it printed: `execFile`, replaced in tests. */
+export type StartProcess = (
+  file: string,
+  args: readonly string[],
+  options: ExecFileOptionsWithStringEncoding,
+  done: (err: ExecFileException | null, stdout: string) => void,
+) => unknown;
+
 /**
  * Git with every hardening of {@link runGitHardened} and its own time limit. A command a
  * person runs (a review request) can wait longer than a hook, which must give up quickly.
+ * `start` is only replaced by tests, to stand in for a git that never answers.
  */
 export const gitRunner =
-  (timeoutMs: number): AsyncGit =>
+  (timeoutMs: number, start: StartProcess = execFile): AsyncGit =>
   (cwd, args) =>
     new Promise((resolve) => {
       try {
@@ -231,7 +241,7 @@ export const gitRunner =
           resolve(null);
           return;
         }
-        execFile(
+        start(
           exe,
           ['-C', cwd, ...hardenedArgs(args)],
           {

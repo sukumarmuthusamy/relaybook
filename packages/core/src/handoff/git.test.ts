@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import {
   cpSync,
   existsSync,
@@ -15,7 +15,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { gitExecutable, resolveGit } from '../gitexe.ts';
 import { projectOf } from '../project.ts';
-import type { AsyncGit } from './git.ts';
+import type { AsyncGit, StartProcess } from './git.ts';
 import { GitPrefetch } from './prefetch.ts';
 import {
   gitEnv,
@@ -84,16 +84,60 @@ describe('the time limit', () => {
     expect(REVIEW_GIT_TIMEOUT_MS).toBeGreaterThanOrEqual(5_000);
   });
 
-  realGit(
-    'gives up with null when git does not answer in time, and answers when it can',
-    async () => {
-      g(root, 'init', '-q');
-      // Starting git takes longer than a millisecond, so this one always runs out of time.
-      expect(await gitRunner(1)(root, ['rev-parse', '--git-dir'])).toBeNull();
-      const ok = await runGitForReview(root, ['rev-parse', '--git-dir']);
-      expect(ok?.trim()).toBe('.git');
-    },
-  );
+  realGit('answers when git answers', async () => {
+    g(root, 'init', '-q');
+    const ok = await runGitForReview(root, ['rev-parse', '--git-dir']);
+    expect(ok?.trim()).toBe('.git');
+  });
+
+  realGit('gives up with null on a process that never answers, and kills it', async () => {
+    g(root, 'init', '-q');
+    // A stand-in for git: a Node process that sleeps far longer than the limit. The runner's
+    // own time limit and kill apply to it, so how fast git is on this machine doesn't matter.
+    const pids: (number | undefined)[] = [];
+    const sleeper: StartProcess = (_file, _args, options, done) => {
+      const child = execFile(
+        process.execPath,
+        ['-e', 'setTimeout(() => {}, 60000)'],
+        options,
+        (err, stdout) => {
+          done(err, stdout);
+        },
+      );
+      pids.push(child.pid);
+      return child;
+    };
+    const t0 = Date.now();
+    expect(await gitRunner(300, sleeper)(root, ['rev-parse', '--git-dir'])).toBeNull();
+    // It gave up near the limit, long before the sleeper would have ended on its own.
+    expect(Date.now() - t0).toBeLessThan(30_000);
+    expect(pids).toHaveLength(1);
+    const pid = pids[0];
+    expect(pid).toBeTypeOf('number');
+    // The sleeper was killed, not left running.
+    await expect
+      .poll(
+        () => {
+          try {
+            process.kill(pid ?? 0, 0);
+            return true;
+          } catch {
+            return false;
+          }
+        },
+        { timeout: 10_000 },
+      )
+      .toBe(false);
+  });
+
+  realGit('treats a process that fails as no answer', async () => {
+    g(root, 'init', '-q');
+    const failing: StartProcess = (_file, _args, options, done) =>
+      execFile(process.execPath, ['-e', 'process.exit(3)'], options, (err, stdout) => {
+        done(err, stdout);
+      });
+    expect(await gitRunner(10_000, failing)(root, ['rev-parse', '--git-dir'])).toBeNull();
+  });
 });
 
 describe('the call', () => {
