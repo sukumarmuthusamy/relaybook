@@ -23,8 +23,6 @@ export interface ProduceOptions extends HandoffOptions {
   pick: 'cli' | 'mcp';
   /** Only list the candidates, without building a packet. */
   list?: boolean;
-  /** Leave the open review findings out. */
-  noReviews?: boolean;
   /**
    * With open findings to show, a missing index is not an error: the handoff part is then
    * "no earlier session". A session start uses this.
@@ -62,10 +60,11 @@ export async function produceHandoff(o: ProduceOptions): Promise<Produced> {
   const projects = o.projects ?? new ProjectResolver();
   if (o.prefetch !== undefined) projects.seed(o.cwd, await o.prefetch.project);
   else await projects.prime(o.cwd);
-  const reviews =
-    o.noReviews === true
-      ? null
-      : readOpenReviews(o.home, o.masker.mask(projects.resolve(o.cwd).id), currentBranchOf(o.cwd));
+  const reviews = readOpenReviews(
+    o.home,
+    o.masker.mask(projects.resolve(o.cwd).id),
+    currentBranchOf(o.cwd),
+  );
   const withReviews = reviews === null ? render : { ...render, extra: renderOpenBlock(reviews) };
   let result: HandoffResult;
   try {
