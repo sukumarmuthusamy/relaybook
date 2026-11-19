@@ -1,7 +1,7 @@
 // The relaybook command: argument parsing and dispatch.
 
 import { isTool, MIN_BUDGET, TOOLS, VERSION } from '@relaybook/core';
-import { parseArgs } from 'node:util';
+import { parse, usageError } from './args.ts';
 import type { HandoffArgs, Output, SearchArgs } from './commands.ts';
 import {
   HANDOFF_BUDGET,
@@ -20,6 +20,7 @@ import { runDoctor } from './doctor.ts';
 import { parseAsof, parseSince } from './format.ts';
 import type { Io } from './io.ts';
 import { CliError, EXIT, processIo } from './io.ts';
+import { runReviewCommand } from './review.ts';
 
 export { EXIT } from './io.ts';
 export type { Io } from './io.ts';
@@ -48,6 +49,8 @@ Commands:
                        claude-code or codex. Shows the changes; writes only with --write.
       --write          Make the changes. A backup is kept; disconnect undoes them.
   disconnect <tool>    Take those entries out again. Shows the changes; --write applies.
+  review <command>     Ask another tool to review this branch, and handle its findings:
+                       request, list, show, import, resolve, dismiss. See review --help.
   status              What's stored, the last sync, and recent errors.
   doctor               Check the setup. Prints a fix line for each problem.
   mcp                  Start the MCP server on stdin and stdout.
@@ -57,37 +60,6 @@ Data folder: RELAYBOOK_HOME, or ~/.relaybook.`;
 
 /** Starts the MCP server; set by the entry point so the CLI doesn't load it for other commands. */
 export type McpStarter = (ctx: Context) => Promise<number>;
-
-function usageError(message: string): CliError {
-  return new CliError(
-    'usage',
-    message,
-    'Run `relaybook --help` for the commands and options.',
-    EXIT.usage,
-  );
-}
-
-function parse(
-  args: readonly string[],
-  options: NonNullable<Parameters<typeof parseArgs>[0]>['options'],
-  positionals = false,
-): { values: Record<string, string | boolean | undefined>; positionals: string[] } {
-  try {
-    const r = parseArgs({
-      args: [...args],
-      options: { json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, ...options },
-      allowPositionals: positionals,
-      strict: true,
-    });
-    return {
-      values: r.values,
-      positionals: r.positionals,
-    };
-  } catch (err) {
-    // parseArgs names the option it didn't understand; nothing else is quoted.
-    throw usageError(err instanceof Error ? err.message : 'The options are not valid.');
-  }
-}
 
 function print(io: Io, out: Output, json: boolean): number {
   if (json) io.out(`${JSON.stringify(out.json, null, 2)}\n`);
@@ -215,6 +187,10 @@ export async function main(
           throw usageError(`${command} takes one tool: ${CONNECT_TOOLS.join(' or ')}.`);
         const run = command === 'connect' ? runConnect : runDisconnect;
         return print(io, run(createContext(io), tool, { write: values['write'] === true }), json);
+      }
+      case 'review': {
+        const out = await runReviewCommand(createContext(io), rest);
+        return print(io, out, json);
       }
       case 'mcp': {
         const { values } = parse(rest, {});

@@ -1,6 +1,6 @@
 # Commands
 
-Relaybook has one command, `relaybook`, with ten subcommands. Every subcommand takes `--json` for output a script can read, and `--help`.
+Relaybook has one command, `relaybook`, with eleven subcommands. Every subcommand takes `--json` for output a script can read, and `--help`.
 
 There's no published package yet. To run it from a checkout:
 
@@ -165,6 +165,49 @@ Already connected. Nothing to do.
 ```
 
 `connect` and `disconnect` take the writer lock, keep every key that isn't theirs, and refuse a file that isn't valid JSON. See the install guides for backups and what happens when a write fails.
+
+## review
+
+Asks a second tool to review the branch you've been working on, and handles what it finds. The tool that did the work runs `request`. The reviewing tool reads the brief and files findings through the MCP tools (see [mcp](#mcp)), or you file them with `import`. Only `resolve` and `dismiss`, which exist only in the CLI, change what happens to a finding.
+
+```bash
+relaybook review request --to codex
+relaybook review list
+relaybook review show <review id>
+relaybook review import <review id> --file findings.json
+relaybook review resolve <finding id> --commit <sha>
+relaybook review dismiss <finding id> --reason "<why>"
+```
+
+- `request [--to <tool>] [--base <ref>] [--session <id>]` writes a brief and records the request. `--base` is what to compare with (default `main`; a base that doesn't exist is an error, never a guess). The brief gives the branch, the base and the head, which files differ (`git diff --stat`, at most 200 lines), the names of uncommitted files, and, when one session can be picked by the same rules as `handoff`, what it was asked and how its last test ended.
+- The brief goes to `.relaybook/local/REVIEW-<review id>.md` in the repository, in a folder Relaybook creates with its own `.gitignore` holding `*`. Before writing, Relaybook asks git whether that path is ignored. It refuses if it isn't, if either folder is a link or a junction, or if the brief's path is already tracked. A repository whose config could run a program is refused, as with `handoff`.
+- `list` shows this project's reviews, newest first: the age, the branch, the tool it was asked of, the reviewers that filed findings, and the open, resolved and dismissed counts.
+- `show` prints one review and its findings, grouped by reviewer, with each one's state.
+- `import` files findings from JSON in the shape of `relay_review_submit` (at most 1 MiB), from `--file` or from stdin. `review_id` and `reviewer` may be left out; the reviewer is then `manual`. Sending the same finding again adds nothing.
+- `resolve` marks a finding fixed. With `--commit` the commit must exist in this repository, and the full id is stored.
+- `dismiss` marks a finding as not to be acted on. `--reason` is required.
+
+An id can be shortened to a prefix of 3 or more characters if it's unique. Reviewer names and clients are what the reviewing tool called itself, and nobody checked them. Findings are text from a model. Relaybook masks them when they're stored, removes control characters from them, and prints them with control characters replaced.
+
+```
+$ relaybook review list
+rSSJN50H8  9 min ago  feature/div  for codex  from codex (self-reported)  2 open, 0 resolved, 0 dismissed
+
+$ relaybook review show rssjn
+Review rSSJN50H8
+Requested: 2026-11-19 05:53 UTC for codex
+Branch: feature/div
+Base: main (merge-base 10527b1e0d9e)
+Head: 0e8813fec7ae
+Brief: <repo>/.relaybook/local/REVIEW-rSSJN50H8.md
+Findings: 2 (2 open, 0 resolved, 0 dismissed)
+
+codex (self-reported; client codex-mcp-client): 1 medium, 1 low
+  [low] rSSJN50H8-de7aec96d4 calc.js:5 (open) probe finding: div does not handle a zero divisor
+  [medium] rSSJN50H8-66e5ecd54c no file (open) probe finding: no tests for div
+```
+
+Review logs live in the data folder, under `reviews/`, one file per project. Writing to one takes its own lock, so filing findings never waits for a sync. A busy log gives exit code 3.
 
 ## status
 

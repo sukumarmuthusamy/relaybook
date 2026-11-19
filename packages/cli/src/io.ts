@@ -2,6 +2,8 @@
 // Commands get this instead of reaching for process globals, so tests run them in
 // process with captured output.
 
+import { readSync } from 'node:fs';
+
 export interface Io {
   out(text: string): void;
   err(text: string): void;
@@ -10,6 +12,8 @@ export interface Io {
   /** True when stdout is a terminal. Colour also needs NO_COLOR unset. */
   tty: boolean;
   now(): number;
+  /** All of stdin, at most `maxBytes`; refuses a terminal and anything longer. Not set in most tests. */
+  stdin?(maxBytes: number): string;
 }
 
 export function processIo(): Io {
@@ -20,7 +24,49 @@ export function processIo(): Io {
     cwd: process.cwd(),
     tty: process.stdout.isTTY,
     now: Date.now,
+    stdin: readStdin,
   };
+}
+
+/** Reads piped input up to `maxBytes`. A terminal, or more than that, is a usage error. */
+function readStdin(maxBytes: number): string {
+  if (process.stdin.isTTY)
+    throw new CliError(
+      'usage',
+      'There is no input: nothing was piped in.',
+      'Pass --file <path>, or pipe the JSON in.',
+      EXIT.usage,
+    );
+  const chunks: Buffer[] = [];
+  let total = 0;
+  const buf = Buffer.alloc(64 * 1024);
+  for (;;) {
+    let n: number;
+    try {
+      n = readSync(0, buf, 0, buf.length, null);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === 'EOF') break;
+      if (code === 'EAGAIN') continue;
+      throw new CliError(
+        'usage',
+        'The input could not be read.',
+        'Pass --file <path> instead.',
+        EXIT.usage,
+      );
+    }
+    if (n === 0) break;
+    total += n;
+    if (total > maxBytes)
+      throw new CliError(
+        'usage',
+        `The input is larger than ${String(maxBytes)} bytes.`,
+        'Send fewer findings, or split them into several files.',
+        EXIT.usage,
+      );
+    chunks.push(Buffer.from(buf.subarray(0, n)));
+  }
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 /** Exit codes, documented in docs/commands.md. */
