@@ -1,7 +1,15 @@
 // The hook entry as a tool runs it: a child process with JSON on stdin. Whatever goes wrong,
 // it exits 0 with nothing on stdout, inside its time limit.
 
-import { Logger, Masker, ProjectResolver, homeAt, readJournalFile, sync } from '@relaybook/core';
+import {
+  Logger,
+  Masker,
+  ProjectResolver,
+  homeAt,
+  lockState,
+  readJournalFile,
+  sync,
+} from '@relaybook/core';
 import { claudeCodeAdapter } from '@relaybook/adapters';
 import { spawn } from 'node:child_process';
 import {
@@ -83,8 +91,15 @@ beforeAll(() => {
     now: () => Date.UTC(2026, 10, 18),
   });
 });
-afterAll(() => {
-  rmSync(root, { recursive: true, force: true });
+afterAll(async () => {
+  // A stop can start a background sync that outlives its test and still holds files in the
+  // data folder. On Windows removing a folder with an open file fails with EBUSY or EPERM,
+  // so wait for the writer lock to be free, and retry the removal for any file still closing.
+  const lock = homeAt(home).lock;
+  const deadline = Date.now() + 20_000;
+  while (lockState(lock) !== 'free' && Date.now() < deadline)
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 const call = (o: Record<string, unknown> = {}): string =>
