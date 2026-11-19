@@ -84,6 +84,14 @@ describe('prefixes', () => {
     expect(resolvePrefix('R70', ids)).toEqual({ kind: 'one', id: 'r7000000' });
   });
 
+  it('do not turn another first letter into an r', () => {
+    expect(normalizeId('xabcd')).not.toMatch(/^r/);
+    expect(normalizeId('1234')).not.toMatch(/^r/);
+    expect(resolvePrefix('xabcd', ['rABCDEFGH'])).toEqual({ kind: 'none' });
+    expect(resolvePrefix('1BCD', ['rABCDEFGH'])).toEqual({ kind: 'none' });
+    expect(resolvePrefix('rabcd', ['rABCDEFGH'])).toEqual({ kind: 'one', id: 'rABCDEFGH' });
+  });
+
   it('take a full id as itself even when it starts another one', () => {
     expect(resolvePrefix('r4K7Q2XM', ids)).toEqual({ kind: 'one', id: 'r4K7Q2XM' });
   });

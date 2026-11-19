@@ -57,7 +57,13 @@ export function normalizeId(input: string): string {
   const t = input.trim();
   const dash = t.indexOf('-');
   const head = dash === -1 ? t : t.slice(0, dash);
-  const fixed = head.length === 0 ? head : `r${head.slice(1).toUpperCase()}`;
+  // Only an r (or R) is a review id's first letter; anything else is left to match nothing.
+  const fixed =
+    head.length === 0
+      ? head
+      : head.startsWith('r') || head.startsWith('R')
+        ? `r${head.slice(1).toUpperCase()}`
+        : head.toUpperCase();
   return dash === -1 ? fixed : `${fixed}-${t.slice(dash + 1).toLowerCase()}`;
 }
 

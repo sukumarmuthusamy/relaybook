@@ -5,7 +5,7 @@
 // tokens, so it never pushes the handoff out of its budget. The text of a finding is
 // somebody else's, so it is cleaned again here and, like the rest, ends up inside the fence.
 
-import { closeSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
+import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
 import path from 'node:path';
 import type { Home } from '../home.ts';
 import { readReviewLog, reviewLogFile } from './log.ts';
@@ -20,6 +20,8 @@ export const OPEN_SHOWN = 3;
 /** Estimated tokens of the block, at most. */
 export const OPEN_BLOCK_TOKENS = 100;
 const TEXT_MAX = 120;
+/** The most characters of a file name in the block: it is the reviewer's text like the rest. */
+const FILE_MAX = 60;
 
 export interface OpenFindingView {
   fid: string;
@@ -125,7 +127,7 @@ export function renderOpenBlock(
       f.branch !== null && f.branch !== s.currentBranch
         ? ` (branch ${clip(sanitizeLine(f.branch), 30)})`
         : '';
-    return `- [${f.severity}] ${placeOf(f)}${branch} ${clip(sanitizeLine(f.text), textMax)}`;
+    return `- [${f.severity}] ${placeOf(f, FILE_MAX)}${branch} ${clip(sanitizeLine(f.text), textMax)}`;
   };
   for (let keep = s.shown.length; keep >= 1; keep--) {
     for (let textMax = TEXT_MAX; textMax >= 30; textMax -= 10) {
@@ -148,20 +150,25 @@ export function currentBranchOf(cwd: string): string | null {
       const dot = path.join(dir, '.git');
       let st;
       try {
-        st = statSync(dot);
+        // Not followed: a link in place of .git or HEAD is not read.
+        st = lstatSync(dot);
       } catch {
         const up = path.dirname(dir);
         if (up === dir) return null;
         dir = up;
         continue;
       }
+      if (st.isSymbolicLink()) return null;
       let gitDir = dot;
       if (st.isFile()) {
-        const m = /^gitdir:\s*(.+?)\s*$/m.exec(readSmall(dot));
+        // The same strict form as the git code reads: one line, nothing around it.
+        const m = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(readSmall(dot));
         if (m?.[1] === undefined) return null;
         gitDir = path.resolve(dir, m[1]);
-      }
-      const head = /^ref:\s*refs\/heads\/(.+?)\s*$/m.exec(readSmall(path.join(gitDir, 'HEAD')));
+      } else if (!st.isDirectory()) return null;
+      const headFile = path.join(gitDir, 'HEAD');
+      if (!lstatSync(headFile).isFile()) return null;
+      const head = /^ref: refs\/heads\/([^\r\n]+)\r?\n?$/.exec(readSmall(headFile));
       return head?.[1] ?? null;
     }
     return null;

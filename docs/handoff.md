@@ -100,7 +100,7 @@ Open review findings: 1 high, 2 medium
 - [high] src/parse.ts:7 (branch feature/x) null deref in parse
 ```
 
-The first line counts every open finding by severity. Up to three findings follow, high ones first and then the newest, one line each, with the text cut to 120 characters and cut further, then dropped, if the block would go over 100 tokens. A branch is named only when it isn't the one checked out. Resolved and dismissed findings are never shown. The same block comes with `relaybook handoff` and `relay_handoff`, and with a list of candidate sessions. With no earlier session in the project, it's the whole output of a session start. The 400-token budget of the hook includes the block, so a packet with a block gives up its own detail first, in the usual order.
+The first line counts every open finding by severity. Up to three findings follow, high ones first and then the newest, one line each, with the file name cut to 60 characters and the text to 120, and the text cut further, then dropped, if the block would go over 100 tokens. A branch is named only when it isn't the one checked out. Resolved and dismissed findings are never shown. The same block comes with `relaybook handoff` and `relay_handoff`, and with a list of candidate sessions. With no earlier session in the project, it's the whole output of a session start. The 400-token budget of the hook includes the block, so a packet with a block gives up its own detail first, in the usual order.
 
 The text of a finding comes from a reviewer, so it's treated like any past record: control characters and line breaks are replaced, it's masked, and it can't close the fence.
 

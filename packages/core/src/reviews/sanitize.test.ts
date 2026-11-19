@@ -41,6 +41,31 @@ describe('sanitizeText', () => {
   });
 });
 
+describe('sanitizeText, invisible characters and broken surrogates', () => {
+  const zw = String.fromCharCode(0x200b, 0x2060, 0xfeff);
+
+  it('removes zero-width characters, so a secret split by one is masked', () => {
+    expect(sanitizeText(`a${zw}b`)).toBe('ab');
+    const split = `${SECRET.slice(0, 6)}${zw}${SECRET.slice(6)}`;
+    const out = cleanText(new Masker(), `key ${split}`, { max: 200, line: true });
+    expect(out).not.toContain(SECRET);
+    expect(out).toContain('[masked:');
+  });
+
+  it('replaces a surrogate half that has no partner, and keeps a pair', () => {
+    const lone = String.fromCharCode(0xd800);
+    const low = String.fromCharCode(0xdc00);
+    const replacement = String.fromCodePoint(0xfffd);
+    expect(sanitizeText(`a${lone}b`)).toBe(`a${replacement}b`);
+    expect(sanitizeText(`a${low}b`)).toBe(`a${replacement}b`);
+    expect(sanitizeText(`a${lone}${lone}b`)).toBe(`a${replacement}${replacement}b`);
+    expect(sanitizeText('ok 🙂 ok')).toBe('ok 🙂 ok');
+    // What comes out can be written and read back unchanged.
+    const out = sanitizeText(`x${lone}y${low}z`);
+    expect(Buffer.from(out, 'utf8').toString('utf8')).toBe(out);
+  });
+});
+
 describe('sanitizeLine', () => {
   it('makes one line of anything', () => {
     expect(sanitizeLine('a\n\n  b\t\tc\r\nd ')).toBe('a b c d');
@@ -54,6 +79,20 @@ describe('clip', () => {
     const out = clip('ab🙂cd', 4);
     expect(out).toBe('ab…');
     expect(out.includes(String.fromCodePoint(0xfffd))).toBe(false);
+  });
+});
+
+describe('clip and mask tokens', () => {
+  it('never cuts a mask token in half', () => {
+    const text = `${'a'.repeat(110)} [masked:aws-access-key] and more`;
+    for (let max = 100; max <= 150; max++) {
+      const out = clip(text, max);
+      const cut = out.endsWith('…') ? out.slice(0, -1) : out;
+      // Every token that starts in the output also ends in it.
+      expect(cut.split('[masked:').length - 1, String(max)).toBe(cut.split(']').length - 1);
+      expect(out.length, String(max)).toBeLessThanOrEqual(max);
+    }
+    expect(clip(text, 120)).toBe(`${'a'.repeat(110)} …`);
   });
 });
 

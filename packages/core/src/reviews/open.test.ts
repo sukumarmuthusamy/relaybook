@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -121,6 +121,18 @@ describe('renderOpenBlock', () => {
     expect(out[1]?.endsWith('…')).toBe(true);
   });
 
+  it('keeps a long file name from taking the block: one line is at most about 120 characters of text and 60 of file', () => {
+    const s = summarizeOpen(
+      log(request(), findings([entry(1, { text: 'a'.repeat(110), file: 'f'.repeat(200) })])),
+      null,
+    );
+    if (s === null) throw new Error('expected open findings');
+    const out = renderOpenBlock(s);
+    expect(out[1]?.length).toBeLessThanOrEqual(2 + 6 + 62 + 1 + 6 + 1 + 120 + 40);
+    expect(out[1]).toContain('f'.repeat(59));
+    expect(out[1]).not.toContain('f'.repeat(61));
+  });
+
   it('cuts a text at 120 characters at most, on one line, without control characters', () => {
     const esc = String.fromCharCode(0x1b);
     const out = renderOpenBlock(summary([`a${esc}[31m\nb ${'c'.repeat(300)}`]));
@@ -211,6 +223,31 @@ describe('currentBranchOf', () => {
     mkdirSync(wt);
     writeFileSync(path.join(wt, '.git'), `gitdir: ${real}\n`);
     expect(currentBranchOf(wt)).toBe('wt-branch');
+  });
+
+  it('does not follow a link in place of HEAD or .git, and reads only the strict forms', () => {
+    const git = path.join(dir, '.git');
+    mkdirSync(git);
+    const real = path.join(dir, 'real-head');
+    writeFileSync(real, 'ref: refs/heads/secret-branch\n');
+    try {
+      symlinkSync(real, path.join(git, 'HEAD'), 'file');
+      expect(currentBranchOf(dir)).toBeNull();
+    } catch {
+      // Links need a privilege some accounts don't have.
+    }
+    rmSync(path.join(git, 'HEAD'), { force: true });
+    // More than one line, or text around the ref, is not a HEAD file.
+    writeFileSync(path.join(git, 'HEAD'), 'ref: refs/heads/a\nref: refs/heads/b\n');
+    expect(currentBranchOf(dir)).toBeNull();
+    writeFileSync(path.join(git, 'HEAD'), 'x ref: refs/heads/a\n');
+    expect(currentBranchOf(dir)).toBeNull();
+    writeFileSync(path.join(git, 'HEAD'), 'ref: refs/heads/a\n');
+    expect(currentBranchOf(dir)).toBe('a');
+    const wt = path.join(dir, 'wt');
+    mkdirSync(wt);
+    writeFileSync(path.join(wt, '.git'), 'gitdir: ../.git\nsecond line\n');
+    expect(currentBranchOf(wt)).toBeNull();
   });
 
   it('gives null, not an error, for a .git file that points nowhere or holds nonsense', () => {

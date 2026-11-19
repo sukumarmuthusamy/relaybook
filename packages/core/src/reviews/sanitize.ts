@@ -22,6 +22,10 @@ const BIDI = new RegExp(
   `[${chars(0x61c, 0x200e, 0x200f)}${range(0x202a, 0x202e)}${range(0x2066, 0x2069)}]`,
   'g',
 );
+/** U+200B, U+2060 and U+FEFF: invisible, and able to split a secret past the masker. */
+const INVISIBLE = new RegExp(`[${chars(0x200b, 0x2060, 0xfeff)}]`, 'g');
+/** A surrogate half with no partner: it can't be written as UTF-8, so it would read back changed. */
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 /** U+2028 and U+2029. */
 const LINE_SEPARATORS = new RegExp(`[${chars(0x2028, 0x2029)}]`, 'g');
 
@@ -36,7 +40,9 @@ export function sanitizeText(text: string): string {
     .replace(/\r\n?/g, '\n')
     .replace(LINE_SEPARATORS, '\n')
     .replace(CONTROLS, '')
-    .replace(BIDI, '');
+    .replace(BIDI, '')
+    .replace(INVISIBLE, '')
+    .replace(LONE_SURROGATE, chars(0xfffd));
 }
 
 /** One line: every break and run of white space becomes one space. */
@@ -51,6 +57,12 @@ export function clip(text: string, max: number): string {
   let end = max - 1;
   const c = text.charCodeAt(end - 1);
   if (c >= 0xd800 && c <= 0xdbff) end--;
+  // Not in the middle of a mask token either: back up to where it starts.
+  const open = text.lastIndexOf('[masked:', end - 1);
+  if (open !== -1 && open < end) {
+    const close = text.indexOf(']', open);
+    if (close === -1 || close >= end) end = open;
+  }
   return `${text.slice(0, end)}…`;
 }
 

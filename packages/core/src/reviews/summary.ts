@@ -28,9 +28,9 @@ export function countsText(c: SeverityCounts): string {
 }
 
 /** `src/x.ts:42`, `src/x.ts`, or `no file` for a finding about the change as a whole. */
-export function placeOf(f: { file: string | null; line: number | null }): string {
+export function placeOf(f: { file: string | null; line: number | null }, fileMax = 200): string {
   if (f.file === null) return 'no file';
-  const file = clip(sanitizeLine(f.file), 200);
+  const file = clip(sanitizeLine(f.file), fileMax);
   return f.line === null ? file : `${file}:${String(f.line)}`;
 }
 
