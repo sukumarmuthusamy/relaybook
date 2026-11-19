@@ -53,9 +53,13 @@ export async function sessionStart(input: HookInput, o: StartOptions): Promise<s
     });
     if (out.status === 'none') return '';
     // Size and ids only: what was injected is in the tool's own record, not in Relaybook's log.
+    // The id of the session the packet came from is logged when one was chosen.
     rt.log.info('hook.start', {
       tool: input.tool,
       status: out.status,
+      ...(out.status === 'chosen' && out.result.status === 'chosen'
+        ? { session: out.result.packet.from.session }
+        : {}),
       chars: out.text.length,
       tokens: core.estimateTokens(out.text),
     });

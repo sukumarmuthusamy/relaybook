@@ -320,6 +320,25 @@ describe('session start', () => {
     expect(Math.ceil(out.length / 4)).toBeLessThanOrEqual(400 + 1);
   });
 
+  it('logs the id of the session the packet came from, and no text', async () => {
+    const logHome = path.join(root, 'start-log');
+    mkdirSync(logHome, { recursive: true });
+    cpSync(path.join(home, 'index.db'), path.join(logHome, 'index.db'));
+    const out = await runHook('codex', 'SessionStart', stdin({ source: 'startup' }), {
+      env: { ...env, RELAYBOOK_HOME: logHome },
+      now: () => NOW,
+    });
+    expect(out).toContain(NEWEST);
+    const lines = readFileSync(path.join(logHome, 'logs', 'relaybook.log'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((l) => l['code'] === 'hook.start');
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ tool: 'codex', status: 'chosen', session: NEWEST });
+    expect(JSON.stringify(lines[0])).not.toContain('Source:');
+  });
+
   it('leaves out the asking session itself', async () => {
     const out = await runHook(
       'claude-code',
