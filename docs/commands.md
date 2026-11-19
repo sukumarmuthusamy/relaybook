@@ -168,7 +168,7 @@ Already connected. Nothing to do.
 
 ## review
 
-Asks a second tool to review the branch you've been working on, and handles what it finds. The tool that did the work runs `request`. The reviewing tool reads the brief and files findings through the MCP tools (see [mcp](#mcp)), or you file them with `import`. Only `resolve` and `dismiss`, which exist only in the CLI, change what happens to a finding.
+Asks a second tool to review the branch you've been working on, and handles what it finds. The tool that did the work runs `request`. The reviewing tool reads the brief and files findings through the MCP tools (see [mcp](#mcp)), or you file them with `import`. Only `resolve` and `dismiss`, which exist only in the CLI, change what happens to a finding. [review-loop.md](review-loop.md) walks through the whole loop.
 
 ```bash
 relaybook review request --to codex

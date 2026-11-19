@@ -93,7 +93,7 @@ The budget is in estimated tokens (characters divided by four). The hook uses 40
 
 ## Open review findings
 
-When the project has open review findings (see [review](commands.md#review)), the text ends with a block of at most 100 estimated tokens inside the same fence:
+When the project has open review findings (see [review-loop.md](review-loop.md) and [review](commands.md#review)), the text ends with a block of at most 100 estimated tokens inside the same fence:
 
 ```
 Open review findings: 1 high, 2 medium
