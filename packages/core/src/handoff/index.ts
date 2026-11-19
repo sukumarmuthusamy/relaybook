@@ -24,6 +24,8 @@ export {
   parseStatus,
   RECENT_COMMITS,
   repoConfigRisk,
+  REVIEW_GIT_TIMEOUT_MS,
+  runGitForReview,
   runGitHardened,
 } from './git.ts';
 export { GitPrefetch } from './prefetch.ts';

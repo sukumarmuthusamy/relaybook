@@ -217,34 +217,47 @@ export function repoConfigRisk(cwd: string): string | null {
   }
 }
 
-export const runGitHardened: AsyncGit = (cwd, args) =>
-  new Promise((resolve) => {
-    try {
-      const exe = gitExecutable();
-      if (exe === null || repoConfigRisk(cwd) !== null) {
+/**
+ * Git with every hardening of {@link runGitHardened} and its own time limit. A command a
+ * person runs (a review request) can wait longer than a hook, which must give up quickly.
+ */
+export const gitRunner =
+  (timeoutMs: number): AsyncGit =>
+  (cwd, args) =>
+    new Promise((resolve) => {
+      try {
+        const exe = gitExecutable();
+        if (exe === null || repoConfigRisk(cwd) !== null) {
+          resolve(null);
+          return;
+        }
+        execFile(
+          exe,
+          ['-C', cwd, ...hardenedArgs(args)],
+          {
+            // Not the repository: nothing in it can be picked up as a program to start.
+            cwd: tmpdir(),
+            encoding: 'utf8',
+            timeout: timeoutMs,
+            maxBuffer: GIT_MAX_BYTES,
+            windowsHide: true,
+            env: gitEnv(),
+          },
+          (err, stdout) => {
+            resolve(err === null ? stdout : null);
+          },
+        );
+      } catch {
         resolve(null);
-        return;
       }
-      execFile(
-        exe,
-        ['-C', cwd, ...hardenedArgs(args)],
-        {
-          // Not the repository: nothing in it can be picked up as a program to start.
-          cwd: tmpdir(),
-          encoding: 'utf8',
-          timeout: GIT_TIMEOUT_MS,
-          maxBuffer: GIT_MAX_BYTES,
-          windowsHide: true,
-          env: gitEnv(),
-        },
-        (err, stdout) => {
-          resolve(err === null ? stdout : null);
-        },
-      );
-    } catch {
-      resolve(null);
-    }
-  });
+    });
+
+/** The one-second git of hooks and packets. */
+export const runGitHardened: AsyncGit = gitRunner(GIT_TIMEOUT_MS);
+
+/** The git of `review request` and `review resolve`: run by a person, so it may take longer. */
+export const REVIEW_GIT_TIMEOUT_MS = 10_000;
+export const runGitForReview: AsyncGit = gitRunner(REVIEW_GIT_TIMEOUT_MS);
 
 export interface Uncommitted {
   /** Repository-relative, with forward slashes, as git prints it. */

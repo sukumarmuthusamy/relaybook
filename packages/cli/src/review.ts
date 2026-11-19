@@ -25,7 +25,7 @@ import {
   REVIEW_LIMITS,
   ReviewError,
   reviewLogFile,
-  runGitHardened,
+  runGitForReview,
   submitFindings,
   TOOLS,
 } from '@relaybook/core';
@@ -139,7 +139,7 @@ export interface RequestArgs {
 export async function runReviewRequest(
   ctx: Context,
   a: RequestArgs,
-  git: AsyncGit = runGitHardened,
+  git: AsyncGit = runGitForReview,
 ): Promise<Output> {
   const env = envOf(ctx);
   const at = ctx.io.now();
@@ -410,7 +410,7 @@ export async function runReviewResolve(
   ctx: Context,
   input: string,
   commit: string | undefined,
-  git: AsyncGit = runGitHardened,
+  git: AsyncGit = runGitForReview,
 ): Promise<Output> {
   const env = envOf(ctx);
   const log = loadLog(ctx, env);

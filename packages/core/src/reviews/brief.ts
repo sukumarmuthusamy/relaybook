@@ -26,7 +26,7 @@ import { errorCode } from '../fsutil.ts';
 import type { HandoffOptions } from '../handoff/build.ts';
 import { buildHandoff, HandoffError } from '../handoff/build.ts';
 import type { AsyncGit } from '../handoff/git.ts';
-import { parseStatus, repoConfigRisk, runGitHardened, STATUS_ARGS } from '../handoff/git.ts';
+import { parseStatus, repoConfigRisk, runGitForReview, STATUS_ARGS } from '../handoff/git.ts';
 import { canonicalPath, pathKey } from '../paths.ts';
 import { StoreError } from '../store/driver.ts';
 import type { ReviewEnv } from './append.ts';
@@ -102,7 +102,7 @@ export interface GitFacts {
 }
 
 /** The repository's working folder, or why there isn't a usable one. */
-export async function repoTop(cwd: string, git: AsyncGit = runGitHardened): Promise<string> {
+export async function repoTop(cwd: string, git: AsyncGit = runGitForReview): Promise<string> {
   const out = await git(cwd, ['rev-parse', '--show-toplevel']);
   if (out === null || out.trim() === '') {
     const risk = repoConfigRisk(cwd);
@@ -125,7 +125,7 @@ export async function repoTop(cwd: string, git: AsyncGit = runGitHardened): Prom
 export async function collectFacts(
   top: string,
   baseRef: string,
-  git: AsyncGit = runGitHardened,
+  git: AsyncGit = runGitForReview,
 ): Promise<GitFacts> {
   if (!BASE_REF.test(baseRef) || baseRef.includes('..'))
     throw invalid(`"${clip(baseRef, 60)}" is not a branch or tag name.`, 'Pass --base <branch>.');
@@ -146,7 +146,10 @@ export async function collectFacts(
   const headSha = head?.trim() ?? '';
   const mb = mergeBase?.trim() ?? '';
   if (headSha === '')
-    throw invalid('This repository has no commits to review.', 'Commit the work first.');
+    throw invalid(
+      'This repository has no commits to review, or git did not answer in time.',
+      'Commit the work first, or run the command again.',
+    );
   if (mb === '')
     throw invalid(
       `HEAD and ${baseRef} have no common ancestor.`,
@@ -365,7 +368,7 @@ export function prepareLocalDir(top: string): string {
 export async function isIgnored(
   top: string,
   file: string,
-  git: AsyncGit = runGitHardened,
+  git: AsyncGit = runGitForReview,
 ): Promise<boolean> {
   return (await git(top, ['check-ignore', '-q', '--', file])) !== null;
 }
@@ -414,7 +417,7 @@ export interface RequestResult {
  * removed again.
  */
 export async function requestReview(env: ReviewEnv, o: RequestOptions): Promise<RequestResult> {
-  const git = o.git ?? runGitHardened;
+  const git = o.git ?? runGitForReview;
   const top = await repoTop(o.cwd, git);
   const facts = await collectFacts(top, o.base, git);
   const intent = await o.intent();

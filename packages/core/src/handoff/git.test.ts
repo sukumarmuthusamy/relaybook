@@ -19,12 +19,16 @@ import type { AsyncGit } from './git.ts';
 import { GitPrefetch } from './prefetch.ts';
 import {
   gitEnv,
+  gitRunner,
+  GIT_TIMEOUT_MS,
   gitState,
   hardenedArgs,
   parseLog,
   parseStatus,
   RECENT_COMMITS,
   repoConfigRisk,
+  REVIEW_GIT_TIMEOUT_MS,
+  runGitForReview,
   runGitHardened,
 } from './git.ts';
 
@@ -72,6 +76,24 @@ describe('finding git', () => {
   it('gives an absolute path for the git on this machine', () => {
     if (git !== null) expect(path.isAbsolute(git)).toBe(true);
   });
+});
+
+describe('the time limit', () => {
+  it('is one second for hooks and packets, and longer for a command a person runs', () => {
+    expect(GIT_TIMEOUT_MS).toBe(1_000);
+    expect(REVIEW_GIT_TIMEOUT_MS).toBeGreaterThanOrEqual(5_000);
+  });
+
+  realGit(
+    'gives up with null when git does not answer in time, and answers when it can',
+    async () => {
+      g(root, 'init', '-q');
+      // Starting git takes longer than a millisecond, so this one always runs out of time.
+      expect(await gitRunner(1)(root, ['rev-parse', '--git-dir'])).toBeNull();
+      const ok = await runGitForReview(root, ['rev-parse', '--git-dir']);
+      expect(ok?.trim()).toBe('.git');
+    },
+  );
 });
 
 describe('the call', () => {
