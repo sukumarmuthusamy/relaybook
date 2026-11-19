@@ -20,6 +20,7 @@ export * from './spool.ts';
 
 export * from './mask/index.ts';
 export * from './offrecord.ts';
+export * from './reviews/index.ts';
 
 export * from './store/driver.ts';
 export * from './store/migrate.ts';
