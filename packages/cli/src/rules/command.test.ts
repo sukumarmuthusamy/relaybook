@@ -272,6 +272,21 @@ describe('rules diff', () => {
     expect(j).toMatchObject({ action: 'diff' });
   });
 
+  it('shows no empty added or removed line, and no trailing spaces', async () => {
+    // "Be kind." ends in two spaces, a Markdown line break, which a context line must not repeat.
+    rig.write(SOURCE, RULES.replace('Be kind.', 'Be kind.  '));
+    await rig.run(['sync', '--write']);
+    rig.write('CLAUDE.md', rig.read('CLAUDE.md').replace('Write tests.', 'Skip tests.'));
+    const r = await rig.run(['diff']);
+    expect(r.code).toBe(EXIT.ok);
+    expect(r.out).toContain('- Skip tests.');
+    const lines = r.out.split('\n');
+    expect(lines.filter((l) => /\s$/.test(l))).toEqual([]);
+    expect(lines.filter((l) => /^\s+[+-]$/.test(l))).toEqual([]);
+    const pull = await rig.run(['diff', '--pull', 'claude-code']);
+    expect(pull.out.split('\n').filter((l) => /\s$|^\s+[+-]$/.test(l))).toEqual([]);
+  });
+
   it('refuses --write and --force without --pull', async () => {
     rig.write(SOURCE, RULES);
     expect((await rig.run(['diff', '--write'])).code).toBe(EXIT.usage);
