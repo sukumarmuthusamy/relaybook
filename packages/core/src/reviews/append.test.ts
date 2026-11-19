@@ -1,4 +1,16 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -327,5 +339,98 @@ describe('resolveFinding and dismissFinding', () => {
       held.release();
     }
     expect(existsSync(home.index)).toBe(false);
+  });
+});
+
+describe('the size limit of the log', () => {
+  /** Grows the log, with lines that don't parse, until it is exactly `size` bytes. */
+  const padTo = (size: number): void => {
+    const now = statSync(logFile()).size;
+    if (size < now) throw new Error('the log is already larger');
+    const n = size - now;
+    if (n > 0) appendFileSync(logFile(), `${'x'.repeat(n - 1)}\n`);
+    expect(statSync(logFile()).size).toBe(size);
+  };
+
+  /** How many bytes a submission adds, measured on a copy of the log in another folder. */
+  const growthOf = async (s: Submission): Promise<number> => {
+    const other = mkdtempSync(path.join(tmpdir(), 'rb-append-copy-'));
+    try {
+      const h = homeAt(other);
+      mkdirSync(h.reviews, { recursive: true });
+      copyFileSync(logFile(), reviewLogFile(h, PROJECT));
+      const before = statSync(reviewLogFile(h, PROJECT)).size;
+      await submitFindings({ ...env, home: h }, s, 'c');
+      return statSync(reviewLogFile(h, PROJECT)).size - before;
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+    }
+  };
+
+  it('refuses a write that would end one byte over the limit, and leaves the log as it was', async () => {
+    const small = sub('fits exactly');
+    const grow = await growthOf(small);
+    padTo(LIMITS.logBytes - grow + 1);
+    const before = readFileSync(logFile());
+    await expect(submitFindings(env, small, 'c')).rejects.toMatchObject({ code: 'limit' });
+    expect(readFileSync(logFile()).equals(before)).toBe(true);
+    expect(existsSync(home.reviewLock)).toBe(false);
+    expect(() => read()).not.toThrow();
+  });
+
+  it('takes a write that ends exactly at the limit, and refuses the next one cleanly', async () => {
+    const small = sub('fits exactly');
+    padTo(LIMITS.logBytes - (await growthOf(small)));
+    await submitFindings(env, small, 'c');
+    expect(statSync(logFile()).size).toBe(LIMITS.logBytes);
+    // At the limit the log still reads, so a refused write leaves a log that works.
+    expect(() => read()).not.toThrow();
+    await expect(submitFindings(env, sub('one more'), 'c')).rejects.toMatchObject({
+      code: 'limit',
+    });
+    expect(() => read()).not.toThrow();
+  });
+
+  it('refuses a large write, undoes its brief, and still takes a small one afterwards', async () => {
+    const small = sub('ok');
+    padTo(LIMITS.logBytes - (await growthOf(small)));
+    let undone = 0;
+    await expect(
+      appendReviewRecords(env, () => ({
+        records: [request({ rid: RID2, at: T0 + 5, brief: 'b'.repeat(4_000) })],
+        result: null,
+        undo: () => {
+          undone++;
+        },
+      })),
+    ).rejects.toMatchObject({
+      code: 'limit',
+      message: expect.stringContaining('size limit') as unknown,
+    });
+    expect(undone).toBe(1);
+    expect(() => read()).not.toThrow();
+    const r = await submitFindings(env, small, 'c');
+    expect(r.wrote).toBe(true);
+    expect(read().byFid.has(r.findings[0]?.fid ?? '')).toBe(true);
+  });
+
+  it('counts bytes, not characters, when the text has wide characters', async () => {
+    const wide = sub('é'.repeat(300));
+    const grow = await growthOf(wide);
+    expect(grow).toBeGreaterThan(600);
+    padTo(LIMITS.logBytes - grow + 1);
+    await expect(submitFindings(env, wide, 'c')).rejects.toMatchObject({ code: 'limit' });
+  });
+
+  it('turns a link in place of the lock into a log error, and creates nothing outside', async () => {
+    const outside = path.join(dir, 'outside-lock');
+    mkdirSync(home.reviews, { recursive: true });
+    try {
+      symlinkSync(outside, home.reviewLock, 'file');
+    } catch {
+      return;
+    }
+    await expect(submitFindings(env, sub('x'), 'c')).rejects.toMatchObject({ code: 'log' });
+    expect(existsSync(outside)).toBe(false);
   });
 });

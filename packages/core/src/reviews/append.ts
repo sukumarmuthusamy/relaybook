@@ -10,11 +10,11 @@
 // caller gets a "busy" error, which is safe to retry because a repeated submission is
 // recognised (see `planSubmit`).
 
-import { lstatSync } from 'node:fs';
+import { lstatSync, statSync } from 'node:fs';
 import { appendFileSecure, endsWithNewline } from '../fsutil.ts';
 import type { Home } from '../home.ts';
 import type { AsyncLockOptions, Lock } from '../lock.ts';
-import { acquireLockAsync, LockBusyError } from '../lock.ts';
+import { acquireLockAsync, LockBusyError, LockUnsafeError } from '../lock.ts';
 import type { Masker } from '../mask/masker.ts';
 import { chooseFid, findingDigest, newRecordId } from './ids.ts';
 import type { ReviewLog } from './log.ts';
@@ -53,6 +53,14 @@ const busy = (): ReviewError =>
     'Another Relaybook process is writing to the review log.',
     'Call again in a moment; repeating a submission is safe.',
   );
+
+function sizeOf(file: string): number {
+  try {
+    return statSync(file).size;
+  } catch {
+    return 0;
+  }
+}
 
 /** The reviews folder must be a real folder, not a link someone put in its place. */
 function checkFolder(home: Home): void {
@@ -101,6 +109,12 @@ export async function appendReviewRecords<T>(
     lock = await acquireLockAsync(env.home.reviewLock, env.lock ?? {});
   } catch (err) {
     if (err instanceof LockBusyError) throw busy();
+    if (err instanceof LockUnsafeError)
+      throw new ReviewError(
+        'log',
+        err.message,
+        `Remove ${err.file} (a link or folder is in its place), then run relaybook doctor.`,
+      );
     throw err;
   }
   try {
@@ -109,7 +123,16 @@ export async function appendReviewRecords<T>(
     if (p.records.length > 0) {
       try {
         const prefix = endsWithNewline(file) ? '' : '\n';
-        appendFileSecure(file, prefix + p.records.map((r) => `${JSON.stringify(r)}\n`).join(''));
+        const payload = prefix + p.records.map((r) => `${JSON.stringify(r)}\n`).join('');
+        // The log is read whole, up to a limit. A write that would take it past the limit
+        // would make every later read fail, so it is refused with the log as it was.
+        if (sizeOf(file) + Buffer.byteLength(payload, 'utf8') > LIMITS.logBytes)
+          throw new ReviewError(
+            'limit',
+            'The review log for this project has reached its size limit, so nothing was written.',
+            `Move ${file} aside to start a new log; the old one stays readable by hand.`,
+          );
+        appendFileSecure(file, payload);
       } catch (err) {
         p.undo?.();
         if (err instanceof ReviewError) throw err;
