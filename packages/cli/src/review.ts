@@ -79,7 +79,7 @@ function projectOf(ctx: Context): string {
   if (project === null)
     throw new CliError(
       'review.project',
-      'Git did not identify this repository in time, or its config is not safe to read, so no review was read or written.',
+      'Git did not identify this repository in time (or it has no commits, or its config is not safe to read), so no review was read or written.',
       'Run the command again. If it keeps failing, run `relaybook doctor`.',
       EXIT.error,
     );

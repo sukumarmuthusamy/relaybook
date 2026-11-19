@@ -69,6 +69,27 @@ describe('reviewProject', () => {
     expect(reviewProject(createContext(ioAt(sub)), silent, true)).toBeNull();
   });
 
+  it('is null when git gives the top folder but runs out of time before the root commit', () => {
+    // The top folder is found (so `root` is set) and the root-commit lookup gets no answer:
+    // the id would be the path, which later commit-based lookups never find.
+    const dir = checkout('partial');
+    const partial: GitRunner = (_cwd, args) => (args[0] === 'rev-parse' ? `${dir}\n` : null);
+    const ctx = createContext(ioAt(dir));
+    expect(reviewProject(ctx, partial, true)).toBeNull();
+    // Asked from a sub-folder, the same.
+    const sub = path.join(dir, 'a');
+    mkdirSync(sub, { recursive: true });
+    expect(reviewProject(createContext(ioAt(sub)), partial, true)).toBeNull();
+    // Once git answers fully, the commit is used (nothing was remembered).
+    expect(reviewProject(ctx, answers, true)).toBe(COMMIT);
+  });
+
+  it('is null in a checkout with no commits, which can hold no review', () => {
+    const dir = checkout('unborn');
+    const unborn: GitRunner = (_cwd, args) => (args[0] === 'rev-parse' ? `${dir}\n` : '');
+    expect(reviewProject(createContext(ioAt(dir)), unborn, true)).toBeNull();
+  });
+
   it('is the path for a folder that is not in a checkout, and when git is not installed', () => {
     const plain = path.join(root, 'plain');
     mkdirSync(plain);

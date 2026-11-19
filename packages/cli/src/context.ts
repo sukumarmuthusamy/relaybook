@@ -77,8 +77,11 @@ export function currentProject(ctx: Context): string {
  * the project's id, which is a commit when git answers and a path when it doesn't, so a lookup
  * that fell back to the path because git ran out of time (or because the repository's config
  * is not safe to ask) must not be used: it would file the record where later lookups, which
- * do get the commit, never look. It is null for a folder in a git checkout that git gave no
- * answer for. The lookup is made afresh each time and given the longer review time limit.
+ * do get the commit, never look. It is null for a folder in a git checkout whose id did not
+ * come from a commit: git gave no answer, gave the top folder but ran out of time before the
+ * root commit (so `info.root` is set and `info.source` is still `path`), or the repository has
+ * no commits yet (it can't hold a review). The lookup is made afresh each time and given the
+ * longer review time limit.
  */
 export function reviewProject(
   ctx: Context,
@@ -86,6 +89,6 @@ export function reviewProject(
   hasGit: boolean = gitExecutable() !== null,
 ): string | null {
   const info = new ProjectResolver(git, null).resolve(ctx.io.cwd);
-  if (hasGit && info.root === null && insideGitCheckout(ctx.io.cwd)) return null;
+  if (hasGit && info.source !== 'git' && insideGitCheckout(ctx.io.cwd)) return null;
   return ctx.masker.mask(info.id);
 }
