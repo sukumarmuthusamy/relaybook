@@ -6,7 +6,7 @@
 // it's validated, cleaned and masked before it's stored, and what comes back out is fenced.
 
 import type { CallToolResult, McpServer } from '@modelcontextprotocol/server';
-import type { FindingState, ReviewState } from '@relaybook/core';
+import type { FindingState, Masker, ReviewState } from '@relaybook/core';
 import {
   clip,
   countBySeverity,
@@ -82,9 +82,16 @@ const SUBMIT_INPUT = z.strictObject({
     .describe(`1 to ${String(REVIEW_LIMITS.findingsPerCall)} findings.`),
 });
 
-function text(header: string, body: string): CallToolResult {
+/**
+ * A reply: the header, and the body inside the fence. Both are cleaned of control and
+ * bidirectional characters and masked with the rules in force now, so a rule added after a
+ * finding was stored covers it, and a record edited by hand can't carry a secret out.
+ */
+function text(masker: Masker, header: string, body: string): CallToolResult {
+  const clean = (t: string): string => masker.mask(sanitizeText(t));
+  const h = clean(header);
   return {
-    content: [{ type: 'text', text: body === '' ? header : `${header}\n\n${fence(body)}` }],
+    content: [{ type: 'text', text: body === '' ? h : `${h}\n\n${fence(clean(body))}` }],
   };
 }
 
@@ -92,8 +99,8 @@ function failure(message: string): CallToolResult {
   return { isError: true, content: [{ type: 'text', text: message }] };
 }
 
-const refusal = (err: ReviewError): CallToolResult =>
-  failure(`${err.message}${err.fix === '' ? '' : ` ${err.fix}`}`);
+const refusalText = (err: ReviewError): string =>
+  `${err.message}${err.fix === '' ? '' : ` ${err.fix}`}`;
 
 const iso = (at: number): string => new Date(at).toISOString();
 
@@ -164,12 +171,15 @@ function detail(r: ReviewState, brief: boolean): { header: string; body: string 
 
 export function registerReviewTools(server: McpServer, o: McpOptions): void {
   const now = o.now ?? Date.now;
+  /** Everything that leaves is cleaned and masked again: the log may hold more than it did when it was written. */
+  const clean = (t: string): string => o.masker.mask(sanitizeText(t));
+  const fail = (message: string): CallToolResult => failure(clean(message));
 
   /** The review log of the current project, or the answer to give when there isn't one. */
   const logOf = (): { file: string; project: string } | CallToolResult => {
     const project = (o.reviewProject ?? o.project)();
     if (project === null)
-      return failure(
+      return fail(
         'Relaybook does not know a project for this folder, or git did not answer in time. Start the tool inside the repository that is being reviewed.',
       );
     return { file: reviewLogFile(o.home, project), project };
@@ -192,7 +202,7 @@ export function registerReviewTools(server: McpServer, o: McpOptions): void {
         const log = readReviewLog(where.file, where.project);
         if (args.review_id === undefined) {
           const { header, body } = overview(log.reviews);
-          return text(header, body);
+          return text(o.masker, header, body);
         }
         const id = normalizeId(args.review_id);
         const r = resolvePrefix(
@@ -200,20 +210,20 @@ export function registerReviewTools(server: McpServer, o: McpOptions): void {
           log.reviews.map((x) => x.rid),
         );
         if (r.kind === 'many')
-          return failure(
+          return fail(
             `"${clip(sanitizeLine(args.review_id), 40)}" starts more than one review. Give more of the id.`,
           );
         const review = r.kind === 'one' ? log.byRid.get(r.id) : undefined;
         if (review === undefined)
-          return failure(
+          return fail(
             `There is no review ${clip(sanitizeLine(args.review_id), 40)} in this project. Call relay_review_status without review_id to list them.`,
           );
         const { header, body } = detail(review, args.brief === true);
-        return text(header, body);
+        return text(o.masker, header, body);
       } catch (err) {
-        if (err instanceof ReviewError) return refusal(err);
+        if (err instanceof ReviewError) return fail(refusalText(err));
         o.log.error('mcp.tool', err, { tool: 'relay_review_status' });
-        return failure('Relaybook could not answer that. Run `relaybook doctor`.');
+        return fail('Relaybook could not answer that. Run `relaybook doctor`.');
       }
     },
   );
@@ -247,9 +257,9 @@ export function registerReviewTools(server: McpServer, o: McpOptions): void {
           text: f.text,
         })),
       });
-      if (!parsed.ok) return failure(`${parsed.error} Nothing was filed.`);
+      if (!parsed.ok) return fail(`${parsed.error} Nothing was filed.`);
       if (!isRid(parsed.value.review_id))
-        return failure('review_id is not a review id. Copy it from the brief.');
+        return fail('review_id is not a review id. Copy it from the brief.');
       // The client's own name from the initialize handshake. The per-request envelope that
       // replaces this accessor carries no client fields in this SDK version.
       // eslint-disable-next-line @typescript-eslint/no-deprecated
@@ -275,11 +285,11 @@ export function registerReviewTools(server: McpServer, o: McpOptions): void {
           ...r.findings.map((f, i) => `${String(i + 1)}. ${f.fid} (${f.status})`),
           ...r.warnings.map((w) => `Warning: ${w}`),
         ];
-        return { content: [{ type: 'text', text: lines.join('\n') }] };
+        return { content: [{ type: 'text', text: clean(lines.join('\n')) }] };
       } catch (err) {
-        if (err instanceof ReviewError) return refusal(err);
+        if (err instanceof ReviewError) return fail(refusalText(err));
         o.log.error('mcp.tool', err, { tool: 'relay_review_submit' });
-        return failure('Relaybook could not file that. Run `relaybook doctor`.');
+        return fail('Relaybook could not file that. Run `relaybook doctor`.');
       }
     },
   );

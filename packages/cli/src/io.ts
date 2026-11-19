@@ -116,8 +116,11 @@ export function styleFor(io: Io): Style {
   };
 }
 
-/** Removes control characters from stored text before it reaches a terminal. */
+/**
+ * Removes control characters and the Unicode bidirectional controls (which can make a line
+ * read differently from what it says) from stored text before it reaches a terminal.
+ */
 export function printable(text: string): string {
   // eslint-disable-next-line no-control-regex
-  return text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '?');
+  return text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f؜‎‏‪-‮⁦-⁩]/g, '?');
 }

@@ -6,8 +6,9 @@
 // Reviewer names, clients and finding texts are self-reported and untrusted, so everything
 // printed goes through `printable`, on top of the cleaning done when it was stored.
 
-import type { AsyncGit, FindingState, ReviewEnv, ReviewState, Tool } from '@relaybook/core';
+import type { AsyncGit, FindingState, Masker, ReviewEnv, ReviewState, Tool } from '@relaybook/core';
 import {
+  sanitizeText,
   countBySeverity,
   countsText,
   dismissFinding,
@@ -468,7 +469,33 @@ export async function runReviewDismiss(
 }
 
 /** Parses `review <command> ...` and runs it. */
+/** A value cleaned for output: every string loses control and bidirectional characters and is masked. */
+function cleanValue(masker: Masker, v: unknown): unknown {
+  if (typeof v === 'string') return masker.mask(sanitizeText(v));
+  if (Array.isArray(v)) return v.map((x: unknown) => cleanValue(masker, x));
+  if (typeof v === 'object' && v !== null)
+    return Object.fromEntries(
+      Object.entries(v).map(([k, x]): [string, unknown] => [k, cleanValue(masker, x)]),
+    );
+  return v;
+}
+
+/**
+ * Whatever a review command prints, as text or as JSON, passes through the masker with the
+ * rules in force now and loses escape sequences and bidirectional controls. The log holds
+ * text a reviewer wrote, a rule may have been added since, and a log edited by hand is not
+ * trusted to be clean.
+ */
 export async function runReviewCommand(ctx: Context, args: readonly string[]): Promise<Output> {
+  const out = await runReview(ctx, args);
+  return {
+    ...out,
+    json: cleanValue(ctx.masker, out.json),
+    text: out.text.map((line) => ctx.masker.mask(sanitizeText(line))),
+  };
+}
+
+async function runReview(ctx: Context, args: readonly string[]): Promise<Output> {
   const [sub, ...rest] = args;
   if (sub === undefined || sub === '--help' || sub === '-h' || sub === 'help')
     return { json: { usage: REVIEW_USAGE }, text: REVIEW_USAGE.split('\n') };

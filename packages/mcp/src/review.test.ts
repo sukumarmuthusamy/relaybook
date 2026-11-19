@@ -196,6 +196,49 @@ describe('relay_review_status', () => {
     await none.close();
   });
 
+  it('masks again what it returns, with the rules in force now, and drops unclean characters', async () => {
+    const token = 'CORP_TOKEN_99887766';
+    const bidi = String.fromCodePoint(0x202e);
+    const esc = String.fromCharCode(0x1b);
+    // Stored before any rule for the token existed, and not cleaned (as a hand edit leaves it).
+    const env = { home, masker, project: PROJECT, now: () => T0 };
+    await seed(RID, {
+      branch: `feat/${bidi}x-${token}`,
+      brief: `# brief ${token} ${bidi}${esc}[31m`,
+    });
+    await appendReviewRecords(env, () => ({
+      records: [
+        {
+          ...recordBase(env, RID),
+          kind: 'review.findings',
+          reviewer: 'codex',
+          client: `c-${bidi}${token}`,
+          findings: [
+            {
+              fid: `${RID}-0123456789`,
+              severity: 'high',
+              file: `src/${token}.ts`,
+              line: 3,
+              text: `leaks ${token} ${esc}[31mred ${bidi}reversed`,
+            },
+          ],
+        },
+      ],
+      result: undefined,
+    }));
+    // Now a rule that covers it is added.
+    masker = new Masker({ userRules: [{ id: 'corp', pattern: 'CORP_TOKEN_[0-9]{1,20}' }] });
+    const c = await connect();
+    for (const args of [{}, { review_id: RID }, { review_id: RID, brief: true }]) {
+      const out = textOf(await call(c, 'relay_review_status', args));
+      expect(out, JSON.stringify(args)).not.toContain(token);
+      expect(out).not.toContain(bidi);
+      expect(out).not.toContain(esc);
+      expect(out).toContain('[masked:user-corp]');
+    }
+    await c.close();
+  });
+
   it('uses the review project when there is one, and files nothing when it is unknown', async () => {
     await seed();
     // The review tools ask for their own project: null (git gave no answer) is "unknown",
