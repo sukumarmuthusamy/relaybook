@@ -383,3 +383,63 @@ async function runDoctor(): Promise<{
   };
   return { code, checks: parsed.checks };
 }
+
+describe('doctor shows only masked, printable text for the rules checks', () => {
+  const token = ['ghp_', '1234567890abcdefghijklmnopqrstuvwxyz'].join('');
+  const esc = String.fromCharCode(0x1b);
+  const rlo = String.fromCharCode(0x202e);
+
+  /** The raw text doctor prints, in plain and in JSON mode. */
+  async function doctorOutput(): Promise<string[]> {
+    const outputs: string[] = [];
+    for (const args of [['doctor'], ['doctor', '--json']]) {
+      const sink = { out: '', err: '' };
+      await main(args, {
+        out: (t) => (sink.out += t),
+        err: (t) => (sink.err += t),
+        env: rig.env,
+        cwd: rig.repo,
+        tty: false,
+        now: () => NOW,
+      });
+      outputs.push(sink.out + sink.err);
+    }
+    return outputs;
+  }
+
+  it('masks a secret that a source error quotes', async () => {
+    rig.write(SOURCE, `---\n${token}: [codex]\n---\n# Rules\n`);
+    // The rules command already masks it; doctor has to as well.
+    const direct = await rig.run(['check']);
+    expect(direct.out + direct.err).not.toContain(token);
+    for (const out of await doctorOutput()) {
+      expect(out).toContain('is not valid');
+      expect(out).not.toContain(token);
+      expect(out).toContain('[masked:');
+    }
+  });
+
+  it('masks a secret in a directive id of the source', async () => {
+    rig.write(
+      SOURCE,
+      `# Rules\n<!-- relaybook:only ${token} -->\nx\n<!-- relaybook:end-only -->\n`,
+    );
+    for (const out of await doctorOutput()) expect(out).not.toContain(token);
+  });
+
+  it('removes escapes and direction controls from the paths in a leftover record', async () => {
+    mkdirSync(rulesSync(), { recursive: true });
+    writeFileSync(
+      pendingFile(homeAt(rig.home), projectKey(rig.repo)),
+      JSON.stringify({
+        v: 1,
+        files: [{ file: `a${esc}[31m${rlo}b`, backup: `c${esc}]0;x${rlo}` }],
+      }),
+    );
+    for (const out of await doctorOutput()) {
+      expect(out).toContain('copy c');
+      expect(out).not.toContain(esc);
+      expect(out).not.toContain(rlo);
+    }
+  });
+});

@@ -27,7 +27,7 @@ import { checkConnection, checkHookLog, checkRestores, checkSpool } from './conn
 import type { Context } from './context.ts';
 import type { Output } from './commands.ts';
 import { checkRules, checkRulesWrites } from './rules/status.ts';
-import { EXIT, styleFor } from './io.ts';
+import { EXIT, printable, styleFor } from './io.ts';
 
 export type Level = 'ok' | 'warn' | 'fail';
 
@@ -425,16 +425,25 @@ export function runDoctor(ctx: Context, platform: NodeJS.Platform = process.plat
   const project = ctx.projects.resolve(ctx.io.cwd).root ?? canonicalPath(ctx.io.cwd);
   for (const tool of CONNECT_TOOLS) checks.push(checkConnection(tool, project));
   checks.push(checkRules(ctx), checkRulesWrites(home));
+  // Some detail lines quote a project file or a record on disk. Mask and clean them all, for
+  // the text and for --json, whichever check wrote them.
+  const clean = (v: string): string => printable(ctx.masker.mask(v));
+  const shown = checks.map((c): Check => ({
+    ...c,
+    name: clean(c.name),
+    detail: clean(c.detail),
+    ...(c.fix === undefined ? {} : { fix: clean(c.fix) }),
+  }));
   const s = styleFor(ctx.io);
   const mark = { ok: s.green('ok  '), warn: s.yellow('warn'), fail: s.red('FAIL') };
   const text: string[] = [];
-  for (const c of checks) {
+  for (const c of shown) {
     text.push(`${mark[c.level]} ${c.name}: ${c.detail}`);
     if (c.fix !== undefined) text.push(`     Fix: ${c.fix}`);
   }
-  const failed = checks.some((c) => c.level === 'fail');
+  const failed = shown.some((c) => c.level === 'fail');
   return {
-    json: { ok: !failed, home: home.root, checks },
+    json: { ok: !failed, home: home.root, checks: shown },
     text,
     exit: failed ? EXIT.problems : EXIT.ok,
   };
