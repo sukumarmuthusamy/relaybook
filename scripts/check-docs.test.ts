@@ -5,6 +5,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { checkFiles } from './check-tree.ts';
+import { ACCOUNT_ID, anchors, prose, SVG_UNSAFE } from './docs-lib.ts';
 
 const root = path.resolve(import.meta.dirname, '..');
 const read = (rel: string): string => readFileSync(path.join(root, rel), 'utf8');
@@ -29,49 +30,6 @@ const TOP = [
   'CODE_OF_CONDUCT.md',
 ].filter((f) => existsSync(path.join(root, f)));
 const DOCS = [...TOP, ...markdownFiles('docs')];
-
-/** Lines of a Markdown file with fenced code removed, and inline code blanked. */
-function prose(text: string): { line: number; text: string }[] {
-  const out: { line: number; text: string }[] = [];
-  let fence: string | null = null;
-  text.split('\n').forEach((raw, i) => {
-    const m = /^\s*(```+|~~~+)/.exec(raw);
-    if (m !== null) {
-      const mark = m[1] ?? '';
-      if (fence === null) fence = mark.slice(0, 1);
-      else if (mark.startsWith(fence)) fence = null;
-      return;
-    }
-    if (fence !== null) return;
-    out.push({ line: i + 1, text: raw.replace(/`[^`]*`/g, (c) => ' '.repeat(c.length)) });
-  });
-  return out;
-}
-
-/** The anchor GitHub makes for a heading, without the -1, -2 suffix for repeats. */
-function slug(heading: string): string {
-  return heading
-    .replace(/`/g, '')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9 _-]/g, '')
-    .replace(/ /g, '-');
-}
-
-function anchors(text: string): Set<string> {
-  const seen = new Map<string, number>();
-  const out = new Set<string>();
-  for (const { text: line } of prose(text)) {
-    const m = /^#{1,6}\s+(.*?)\s*#*\s*$/.exec(line);
-    if (m === null) continue;
-    const base = slug(m[1] ?? '');
-    const n = seen.get(base) ?? 0;
-    seen.set(base, n + 1);
-    out.add(n === 0 ? base : `${base}-${String(n)}`);
-  }
-  return out;
-}
 
 describe('links', () => {
   const cache = new Map<string, Set<string>>();
@@ -208,7 +166,7 @@ describe('privacy of the examples', () => {
           const m = re.exec(l);
           if (m !== null) problems.push(`${file}:${String(i + 1)} ${m[0]}`);
         }
-        if (/S-1-5-21-\d/.test(l)) problems.push(`${file}:${String(i + 1)} a Windows account id`);
+        if (ACCOUNT_ID.test(l)) problems.push(`${file}:${String(i + 1)} a Windows account id`);
       });
     expect(problems).toEqual([]);
   });
@@ -235,7 +193,7 @@ describe('assets', () => {
       expect(bytes.length).toBeLessThanOrEqual(SVG_MAX);
       expect(svg).toMatch(/<title[^>]*>[^<]+<\/title>/);
       expect(svg).toMatch(/<desc[^>]*>[^<]+<\/desc>/);
-      expect(svg).not.toMatch(/<script|<foreignObject|\bon\w+=|xlink:href="http|href="https?:/i);
+      expect(svg).not.toMatch(SVG_UNSAFE);
     } else expect(bytes.length).toBeLessThanOrEqual(MEDIA_MAX);
   });
 
