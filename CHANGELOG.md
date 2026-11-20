@@ -1,0 +1,40 @@
+# Changelog
+
+## 0.1.0 (unreleased)
+
+The first version. Nothing is published yet: you run it from a checkout, as described in the [README](README.md#install).
+
+**Memory**
+
+- `relaybook sync` reads Claude Code and Codex transcripts into a masked, append-only journal and a local search index. It reads only what's new since the last run.
+- `relaybook search` finds past sessions by keyword, in this project or in all of them, with `--tool`, `--since` and `--asof` filters.
+- `relaybook file <path>` lists the past edits of a file and the commands that named it.
+- `relaybook rebuild` rebuilds the index from the journal. `relaybook status` and `relaybook doctor` say what's stored and what's wrong.
+- Secrets are masked before anything is written: 41 rules for provider keys, tokens and passwords, an entropy check and your own patterns. A prompt that starts or ends with `[off-record]` keeps its session out of the journal.
+- Tool output is never stored, only a one-line summary and the exit code.
+
+**Handoff**
+
+- `relaybook handoff` prints where an earlier session left off: the first and latest ask, files edited, commits, the last test run and uncommitted files. `--copy` puts it on the clipboard. `--list` shows which sessions it could mean.
+- A session-start hook hands the same packet to a new Claude Code or Codex session (Codex needs you to review the hooks once), and Stop and SessionEnd hooks record why a session ended. The hooks never block the tool and print nothing on any error.
+- `relaybook connect` and `relaybook disconnect` add and remove the MCP server and the hooks in one project's tool files. They show a diff first and keep a backup.
+
+**MCP server**
+
+- `relaybook mcp` serves six tools over stdio: `relay_search`, `relay_read`, `relay_file`, `relay_handoff`, `relay_review_status` and `relay_review_submit`. Everything it returns from storage is fenced and labelled as past records, not instructions.
+
+**Review loop**
+
+- `relaybook review request` writes a brief for a second tool to review your branch. The reviewer files findings through `relay_review_submit` or `relaybook review import`, and your next session starts with the open ones.
+- `relaybook review list`, `show`, `resolve` and `dismiss` handle what comes back. Only the command line can close a finding.
+
+**Rules sync**
+
+- `relaybook rules` keeps `.relaybook/rules.md` and the managed block in `CLAUDE.md` and `AGENTS.md` in step. `sync`, `diff` and `check` show before they write, nothing outside the markers is touched, and `check` works as a pre-commit hook.
+
+**Known gaps**
+
+- Linux and macOS are covered by the test suite, not by real Claude Code or Codex runs. The first hosted CI on this code is still to come.
+- Only Claude Code and Codex. The Codex desktop app wasn't tested.
+- An unquoted value that starts with `[`, such as `password=[x]pw99`, isn't masked. See [docs/privacy.md](docs/privacy.md#what-masking-misses).
+- Search is keyword search without stemming. Dead ends and open questions aren't extracted yet, so a handoff doesn't list them.
