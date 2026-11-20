@@ -120,6 +120,8 @@ $ relaybook handoff --copy
 Copied to the clipboard with Set-Clipboard (about 320 tokens).
 ```
 
+This is real output from a short session, taken before the stop-reason wording described under [Stop reasons](handoff.md#stop-reasons) existed. `SessionEnd` reported `other`, which says nothing about why the session ended, so the line reads `unknown`. A session with a normal turn before its end now gets clearer wording.
+
 When more than one session could be meant, `handoff` prints the list, as `--list` does, and exits 0. A session id that matches none, or more than one, exits 2 with the matches.
 
 ## file
