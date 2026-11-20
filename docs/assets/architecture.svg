@@ -6,7 +6,7 @@
       <path d="M0 0 L10 5 L0 10 z" fill="#3d4757"/>
     </marker>
   </defs>
-  <rect width="960" height="640" fill="#f5f7fa"/>
+  <rect width="960" height="640" rx="10" fill="#f5f7fa"/>
 
   <!-- Tool files -->
   <rect x="24" y="60" width="210" height="56" rx="6" fill="#ffffff" stroke="#5b6676"/>
@@ -91,8 +91,9 @@
   <text x="504" y="454" font-size="14" font-weight="600" fill="#1b2230">@relaybook/hooks</text>
   <text x="504" y="476" font-size="12" fill="#3d4757">node hook.js &lt;tool&gt; &lt;event&gt;</text>
   <text x="504" y="494" font-size="12" fill="#3d4757">SessionStart: the packet</text>
-  <text x="504" y="512" font-size="12" fill="#3d4757">Stop, SessionEnd: a spool line</text>
-  <text x="504" y="530" font-size="12" fill="#3d4757">exits 0 on every path</text>
+  <text x="504" y="512" font-size="12" fill="#3d4757">Stop, StopFailure, SessionEnd:</text>
+  <text x="504" y="530" font-size="12" fill="#3d4757">one spool line each</text>
+  <text x="504" y="548" font-size="12" fill="#3d4757">exits 0 on every path</text>
 
   <rect x="723" y="430" width="213" height="132" rx="6" fill="#ffffff" stroke="#5b6676"/>
   <text x="737" y="454" font-size="14" font-weight="600" fill="#1b2230">rules sync (in the cli)</text>
