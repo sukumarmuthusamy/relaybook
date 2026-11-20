@@ -4,15 +4,19 @@ Relaybook reads your coding sessions and keeps a masked copy on your machine, so
 
 ## Reporting a vulnerability
 
-Use GitHub's private vulnerability reporting: open the repository's **Security** tab and choose **Report a vulnerability**. That opens an advisory that only you and the maintainers can see. Please don't open a public issue or pull request for a security problem.
+If the repository's **Security** tab shows **Report a vulnerability**, use it. That opens a private advisory that only you and the maintainer can see.
+
+If you don't see that option, don't put the details in a public issue or pull request. Open an issue that says only that you have a security report and asks for a private way to send it. Leave out what the flaw is and how to trigger it. The maintainer will reply with a private route.
 
 A good report says what you did, what happened, and what you expected. A sample file that triggers it helps, as long as it's synthetic. Please don't send real transcripts or real secrets.
 
 ## What to expect
 
-- **A reply within 7 days.** It says we've read the report and whether we can reproduce it.
-- **A fix or a plan.** We'll tell you which release carries the fix, or why we don't think it's a vulnerability.
-- **Disclosure within 90 days.** Once a fix is released, or 90 days after your report, whichever comes first, the advisory is made public. If a fix needs longer, we'll ask you for more time and say why. You decide whether you're credited.
+Relaybook has one maintainer, so these are aims and not a service level.
+
+- **A reply within 7 days.** It says the report has been read and whether it can be reproduced.
+- **A fix or a plan.** You'll be told which release carries the fix, or why it isn't thought to be a vulnerability.
+- **Disclosure within 90 days.** Once a fix is released, or 90 days after your report, whichever comes first, the details are made public. If a fix needs longer, you'll be asked for more time and told why. You decide whether you're credited.
 
 ## What's covered
 

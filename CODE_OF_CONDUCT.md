@@ -24,8 +24,8 @@ This applies in the repository's issues, pull requests, discussions and reviews,
 
 ## Enforcement
 
-The maintainers may edit or remove comments, close threads, or block people who break these rules. We'll try to give a warning first, except where the behaviour is serious.
+The maintainer may edit or remove comments, close threads, or block people who break these rules. We'll try to give a warning first, except where the behaviour is serious.
 
-To report a problem, open a private advisory from the repository's **Security** tab (choose **Report a vulnerability**, and say it's a conduct report), or contact a maintainer through their GitHub profile. Reports are handled in private, and we won't share who made one.
+To report a problem, open an issue that says only that you have a conduct concern. Leave out names and details. The maintainer will reply with a private way to continue. Reports are handled in private, and the reporter's name isn't shared.
 
-If a maintainer is the problem, say so in the report, and another maintainer will handle it.
+Relaybook has one maintainer, so there is nobody else to review a report about the maintainer. If your concern is about them, use GitHub's own tools for reporting abuse, which go to GitHub and not to this project.
