@@ -244,7 +244,7 @@ The first line of the real output, left out here, is the data folder's path.
 
 ## doctor
 
-Checks the setup and prints one fix line for each problem: the Node version, SQLite and FTS5, the data folder's permissions, the writer lock, the review logs and their lock (plain files, under 8 MiB, every line readable), the journal, the sync cursors, the index schema, the hook spool and error log, unfinished `connect` backups, and whether `connect` has been run for each tool in this project.
+Checks the setup and prints one fix line for each problem: the Node version, SQLite and FTS5, the data folder's permissions, the writer lock, the review logs and their lock (plain files, under 8 MiB, every line readable), the journal, the sync cursors, the index schema, the hook spool and error log, unfinished `connect` backups, and whether `connect` has been run for each tool in this project. Two checks belong to rules sync. `rules` compares `.relaybook/rules.md` with each tool's file in the current project: it warns when a file is out of step, and fails when a file can't be read safely because of its markers. `rules writes` fails when an earlier `rules sync --write` didn't finish and left a record in the data folder, and the fix line says which files to put back.
 
 ```
 $ relaybook doctor

@@ -1,6 +1,6 @@
 # Threat model
 
-This page lists what Relaybook is defending, from whom, and where the defence stops. It covers the code in this repository as of the handoff and hook work. [privacy.md](privacy.md) says what's stored; this says what could go wrong with it.
+This page lists what Relaybook is defending, from whom, and where the defence stops. It covers the code in this repository for the 0.1.0 scope: the journal and search, handoff, hooks, the MCP server, the review loop and rules sync. [privacy.md](privacy.md) says what's stored; this says what could go wrong with it.
 
 ## What's worth protecting
 
@@ -81,6 +81,20 @@ Parsers count bad lines and unknown records instead of throwing. A compressed Co
 
 **Not covered:** the write is checked by re-reading the file just before the rename, not by an atomic compare-and-swap; a program that writes the file in that instant can lose. The source's secrets are warned about, not removed.
 
+### 9. A finding or a brief attacks the builder or the repository
+
+The review loop moves text between two tools, and the reviewing tool's side of it is not trusted. A finding is model output. Its reviewer name and client name are whatever the tool called itself.
+
+What's in place:
+
+- Findings are validated at the boundary: unknown fields are refused, a finding is capped at 2,000 characters, a call at 50 findings, a review at 500. They're masked and stripped of control, escape, zero-width and bidirectional characters when they're stored, and masked and cleaned again, with the rules in force then, wherever they're printed (CLI, `--json`, MCP, the session-start hook).
+- The only MCP tool that writes, `relay_review_submit`, can add a finding. Nothing over MCP resolves, dismisses or deletes one; `resolve` and `dismiss` exist only in the CLI. The log is append-only, and a write that would take it past 8 MiB is refused whole.
+- The builder sees at most three findings at session start, inside the same fence as the packet, labelled as data.
+- The brief goes into the repository only after git confirms the path is ignored. Relaybook refuses when `.relaybook` or `local` is a link or junction, when the brief's path is a link (even a dangling one) or is already tracked, and when the file it created isn't inside the folder it meant. A repository whose config could run a program, include another file or move the working tree isn't asked about at all.
+- Reviewer names are shown as "self-reported". Nothing treats a name as proof of who filed a finding.
+
+**Not covered:** a model can still choose to follow a finding's text. A hostile finding can mislead the builder; it can't change what Relaybook stores. Anyone who can write to the data folder can edit the log, and so can anyone who can already run `relaybook`.
+
 ## What a reviewer should read first
 
 1. `packages/core/src/fence.ts` and its tests, for threat 2.
@@ -88,6 +102,7 @@ Parsers count bad lines and unknown records instead of throwing. A compressed Co
 3. `packages/cli/src/connect/`, for threat 4.
 4. `packages/hooks/src/`, for threat 5.
 5. `packages/cli/src/rules/block.ts`, `classify.ts` and `engine.ts`, for threat 8.
+6. `packages/core/src/reviews/` (`validate.ts`, `sanitize.ts`, `append.ts`, `brief.ts`) and `packages/mcp/src/review.ts`, for threat 9.
 
 ## Limits
 

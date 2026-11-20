@@ -1,6 +1,6 @@
 # Using Relaybook with Claude Code
 
-This sets up two things for one project: the MCP tools (`relay_search`, `relay_read`, `relay_file`, `relay_handoff`) and the hooks that hand an earlier session's packet to a new one. It was checked with Claude Code 2.1.318 on Windows 11. Linux and macOS are covered by the test suite, not by a real Claude Code run.
+This sets up two things for one project: the MCP tools (`relay_search`, `relay_read`, `relay_file`, `relay_handoff`, `relay_review_status` and `relay_review_submit`) and the hooks that hand an earlier session's packet to a new one. It was checked with Claude Code 2.1.318 on Windows 11. Linux and macOS are covered by the test suite, not by a real Claude Code run.
 
 There's no published package yet, so everything runs from a checkout. You need Node 24.15 or later.
 

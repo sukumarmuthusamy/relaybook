@@ -10,7 +10,7 @@ Dev dependencies (TypeScript, ESLint, Prettier, Vitest, fast-check) aren't cover
 - **Licence:** Apache-2.0.
 - **Install scripts:** none.
 
-This is the official TypeScript server for the Model Context Protocol. Relaybook uses it to serve `relay_search`, `relay_read` and `relay_file` over stdio. It handles the protocol: the initialize handshake, version negotiation, tool listing, input validation and error replies. Writing that ourselves would be a few hundred lines, but then every protocol revision would be ours to follow, and the clients we target already test against this package.
+This is the official TypeScript server for the Model Context Protocol. Relaybook uses it to serve six tools over stdio: `relay_search`, `relay_read`, `relay_file`, `relay_handoff`, `relay_review_status` and `relay_review_submit`. It handles the protocol: the initialize handshake, version negotiation, tool listing, input validation and error replies. Writing that ourselves would be a few hundred lines, but then every protocol revision would be ours to follow, and the clients we target already test against this package.
 
 We use the split v2 server package rather than the older all-in-one `@modelcontextprotocol/sdk`. The SDK (1.32.2 when we checked) depends on 17 packages, including Express, Hono, CORS, JOSE and an EventSource client, for HTTP transports and OAuth. A stdio server needs none of that. The server package brings in only `@modelcontextprotocol/core` and `zod`.
 
@@ -45,4 +45,4 @@ A coding tool starts the hook as a new Node process each time a session begins, 
 
 ## Checking the list
 
-`npm ls --omit=dev --all` prints the runtime tree. For the packages above it should show only these three names. `npm audit --omit=dev` reported no known vulnerabilities on 2026-11-17.
+`npm ls --omit=dev --all` prints the runtime tree. Apart from this repository's own workspaces, it shows only `@modelcontextprotocol/server`, `@modelcontextprotocol/core` and `zod`. `npm audit --omit=dev` reported no known vulnerabilities on 2026-11-19.

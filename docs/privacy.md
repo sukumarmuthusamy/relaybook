@@ -17,6 +17,8 @@ Everything lives in one data folder, `RELAYBOOK_HOME` or `~/.relaybook`:
 | `logs/relaybook.log`             | Event codes and counts, masked. No transcript text.                                   |
 | `logs/hook.jsonl`                | One line per hook failure: the time, the tool, the event and a short code.            |
 | `spool/<tool>.jsonl`             | Stop lines from hooks, waiting for the next sync. Emptied by it.                      |
+| `reviews/<project hash>.jsonl`   | The review log: requests, findings, and what happened to each. Masked. Append-only.   |
+| `reviews/.lock`                  | The lock a write to a review log takes.                                               |
 | `connect/`                       | What `connect` changed in a project, and a backup of each file it changed.            |
 | `rules-sync/`                    | A lock, and while a rules write runs, its backups and a record of what it will do.    |
 | `config.json`                    | Your settings, if you made any.                                                       |
@@ -66,6 +68,10 @@ A packet carries your prompts, which can include secrets with no recognisable sh
 `relaybook rules` copies the text of `.relaybook/rules.md` into `CLAUDE.md` and `AGENTS.md`. That text is yours; it isn't taken from a session. It's scanned for secrets with the masking rules, and a hit is a warning with the rule and the line number. The match isn't printed, and the file isn't changed, so a secret in the source is copied to the tool files. What `rules` prints, diffs included, is masked before it is shown.
 
 A write backs up the files it will change into `rules-sync/` in the data folder and deletes the backups when it succeeds. A backup stays when a put-back fails, and when `--force` discarded a hand edit (the five newest are kept). Those backups hold the text of your project's rules files as they were, unmasked, because they're copies of files you wrote. `relaybook doctor` reports one that was left behind. Rules sync keeps no session text and logs no rule text.
+
+## Review loop
+
+`relaybook review request` writes a brief into your repository, in `.relaybook/local/`, and only after git says the path is ignored. The brief holds the branch, the commits, the names of uncommitted files and the diff summary, never their contents, and it quotes what the builder was asked when one session can be picked. The findings a reviewing tool files go to the review log in the data folder. Both are masked before they're written, and masked again with the rules in force when they're printed. Reviewer names are whatever the other tool called itself, so they're labelled self-reported. [review-loop.md](review-loop.md#what-it-protects-against) has the details.
 
 ## Keeping a session off the record
 

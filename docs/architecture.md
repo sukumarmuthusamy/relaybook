@@ -12,7 +12,17 @@ transcripts ──► adapter ──► mask ──► journal ──► index �
                                            newest unsynced lines + git
 
 hooks (Stop, SessionEnd) ──► spool ──► the next sync, as stop records
+
+review request ──► brief (in the repository) ──► reviewing tool ──► findings ──► review log
+                                                                                    │
+                                          builder's next session start ◄────────────┘
+
+.relaybook/rules.md ──► rules sync ──► CLAUDE.md, AGENTS.md (a block between markers)
 ```
+
+The same picture, drawn from the package folders:
+
+![Relaybook's packages and what flows between them: transcripts are read by adapters, masked in core, kept in the journal and index, and reach you through the CLI, the MCP server and hooks. Reviews and rules sync sit beside them.](assets/architecture.svg)
 
 A sync reads only what's new in each transcript. The journal is the record, and the index is a cache that can be rebuilt from it at any time.
 
@@ -34,6 +44,7 @@ The library. It doesn't know any tool's file format.
 - **Search** (`search/`): query parsing, ranking, file history and time filters.
 - **Sync** (`sync.ts`): discover, read, parse, check off-record, mask, append, index. One writer at a time, under the lock. It also takes the stop lines hooks left in the spool into the journal.
 - **Handoff** (`handoff/`): chooses the source session, builds the packet from the index, a live read of the newest unsynced lines and `git`, and renders it for a terminal, a hook, MCP or the clipboard within a token budget. Git runs through one hardened caller (`handoff/git.ts`, with the executable lookup in `gitexe.ts`). The fence that wraps everything a model receives is `fence.ts`, one level up.
+- **Reviews** (`reviews/`): the review log, the brief, and the checks on what a reviewing tool files. The log is an append-only JSONL file per project in `reviews/` in the data folder, with its own lock, so filing a finding never waits for a sync and never opens the index. The brief is written into the repository under `.relaybook/local/`, after git confirms the path is ignored. Findings are masked, stripped of control characters and capped before they're written. See [review-loop.md](review-loop.md).
 - **Spool** (`spool.ts`): the format and limits of the one-line files hooks append to.
 
 ### `@relaybook/adapters`
