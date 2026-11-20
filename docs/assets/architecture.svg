@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 640" width="960" height="640" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+  <title id="t">How the Relaybook packages fit together</title>
+  <desc id="d">Transcripts from Claude Code and Codex are read by the adapters package. The core package masks them, writes the journal, builds the SQLite index, and runs search, handoff packets and the review log. The CLI, the MCP server and the hooks all use core. Rules sync lives in the CLI and copies one rules file into CLAUDE.md and AGENTS.md. Everything is stored in one data folder.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#3d4757"/>
+    </marker>
+  </defs>
+  <rect width="960" height="640" fill="#f5f7fa"/>
+
+  <!-- Tool files -->
+  <rect x="24" y="60" width="210" height="56" rx="6" fill="#ffffff" stroke="#5b6676"/>
+  <text x="38" y="84" font-size="14" font-weight="600" fill="#1b2230">Claude Code transcripts</text>
+  <text x="38" y="104" font-size="12" fill="#3d4757">~/.claude, read only</text>
+  <rect x="24" y="130" width="210" height="56" rx="6" fill="#ffffff" stroke="#5b6676"/>
+  <text x="38" y="154" font-size="14" font-weight="600" fill="#1b2230">Codex rollouts</text>
+  <text x="38" y="174" font-size="12" fill="#3d4757">~/.codex, read only</text>
+  <line x1="234" y1="88" x2="288" y2="110" stroke="#3d4757" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="234" y1="158" x2="288" y2="136" stroke="#3d4757" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- adapters -->
+  <rect x="290" y="60" width="210" height="126" rx="6" fill="#ffffff" stroke="#5b6676"/>
+  <text x="304" y="84" font-size="14" font-weight="600" fill="#1b2230">@relaybook/adapters</text>
+  <text x="304" y="108" font-size="12" fill="#3d4757">claude-code/  codex/</text>
+  <text x="304" y="128" font-size="12" fill="#3d4757">find files, parse lines</text>
+  <text x="304" y="148" font-size="12" fill="#3d4757">a bad line is counted,</text>
+  <text x="304" y="166" font-size="12" fill="#3d4757">never thrown</text>
+  <line x1="500" y1="123" x2="538" y2="123" stroke="#3d4757" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- core -->
+  <rect x="540" y="40" width="396" height="330" rx="8" fill="#e6ebf2" stroke="#5b6676" stroke-width="1.5"/>
+  <text x="556" y="64" font-size="14" font-weight="700" fill="#1b2230">@relaybook/core</text>
+
+  <rect x="556" y="78" width="176" height="52" rx="6" fill="#ffffff" stroke="#5b6676"/>
+  <text x="568" y="99" font-size="13" font-weight="600" fill="#1b2230">sync and mask</text>
+  <text x="568" y="117" font-size="12" fill="#3d4757">secrets replaced first</text>
+  <rect x="748" y="78" width="176" height="52" rx="6" fill="#ffffff" stroke="#5b6676"/>
+  <text x="760" y="99" font-size="13" font-weight="600" fill="#1b2230">journal</text>
+  <text x="760" y="117" font-size="12" fill="#3d4757">masked JSONL, the record</text>
+  <line x1="732" y1="104" x2="746" y2="104" stroke="#3d4757" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <rect x="556" y="146" width="176" height="52" rx="6" fill="#ffffff" stroke="#5b6676"/>
+  <text x="568" y="167" font-size="13" font-weight="600" fill="#1b2230">search</text>
+  <text x="568" y="185" font-size="12" fill="#3d4757">keyword lanes, fused</text>
+  <rect x="748" y="146" width="176" height="52" rx="6" fill="#ffffff" stroke="#5b6676"/>
+  <text x="760" y="167" font-size="13" font-weight="600" fill="#1b2230">index</text>
+  <text x="760" y="185" font-size="12" fill="#3d4757">SQLite FTS5, a cache</text>
+  <line x1="836" y1="130" x2="836" y2="144" stroke="#3d4757" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="746" y1="172" x2="734" y2="172" stroke="#3d4757" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <rect x="556" y="214" width="176" height="52" rx="6" fill="#ffffff" stroke="#5b6676"/>
+  <text x="568" y="235" font-size="13" font-weight="600" fill="#1b2230">handoff</text>
+  <text x="568" y="253" font-size="12" fill="#3d4757">packet from index + git</text>
+  <rect x="748" y="214" width="176" height="52" rx="6" fill="#ffffff" stroke="#5b6676"/>
+  <text x="760" y="235" font-size="13" font-weight="600" fill="#1b2230">reviews</text>
+  <text x="760" y="253" font-size="12" fill="#3d4757">brief and findings log</text>
+
+  <rect x="556" y="282" width="176" height="52" rx="6" fill="#ffffff" stroke="#5b6676"/>
+  <text x="568" y="303" font-size="13" font-weight="600" fill="#1b2230">fence</text>
+  <text x="568" y="321" font-size="12" fill="#3d4757">wraps text a model gets</text>
+  <rect x="748" y="282" width="176" height="52" rx="6" fill="#ffffff" stroke="#5b6676"/>
+  <text x="760" y="303" font-size="13" font-weight="600" fill="#1b2230">spool</text>
+  <text x="760" y="321" font-size="12" fill="#3d4757">stop lines from hooks</text>
+  <text x="556" y="358" font-size="11" fill="#3d4757">One writer at a time, under a lock. Reviews have their own lock.</text>
+
+  <!-- users of core -->
+  <line x1="738" y1="370" x2="738" y2="402" stroke="#3d4757" stroke-width="1.5"/>
+  <line x1="129" y1="402" x2="819" y2="402" stroke="#3d4757" stroke-width="1.5"/>
+  <line x1="129" y1="402" x2="129" y2="428" stroke="#3d4757" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="359" y1="402" x2="359" y2="428" stroke="#3d4757" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="589" y1="402" x2="589" y2="428" stroke="#3d4757" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="819" y1="402" x2="819" y2="428" stroke="#3d4757" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <rect x="24" y="430" width="210" height="122" rx="6" fill="#ffffff" stroke="#5b6676"/>
+  <text x="38" y="454" font-size="14" font-weight="600" fill="#1b2230">@relaybook/cli</text>
+  <text x="38" y="476" font-size="12" fill="#3d4757">the relaybook command</text>
+  <text x="38" y="496" font-size="12" fill="#3d4757">sync search handoff file</text>
+  <text x="38" y="514" font-size="12" fill="#3d4757">connect review rules</text>
+  <text x="38" y="532" font-size="12" fill="#3d4757">status doctor rebuild mcp</text>
+
+  <rect x="254" y="430" width="210" height="122" rx="6" fill="#ffffff" stroke="#5b6676"/>
+  <text x="268" y="454" font-size="14" font-weight="600" fill="#1b2230">@relaybook/mcp</text>
+  <text x="268" y="476" font-size="12" fill="#3d4757">six tools over stdio</text>
+  <text x="268" y="496" font-size="12" fill="#3d4757">relay_search  relay_read</text>
+  <text x="268" y="514" font-size="12" fill="#3d4757">relay_file  relay_handoff</text>
+  <text x="268" y="532" font-size="12" fill="#3d4757">relay_review_status / _submit</text>
+
+  <rect x="484" y="430" width="210" height="122" rx="6" fill="#ffffff" stroke="#5b6676"/>
+  <text x="498" y="454" font-size="14" font-weight="600" fill="#1b2230">@relaybook/hooks</text>
+  <text x="498" y="476" font-size="12" fill="#3d4757">node hook.js &lt;tool&gt; &lt;event&gt;</text>
+  <text x="498" y="496" font-size="12" fill="#3d4757">SessionStart prints the packet</text>
+  <text x="498" y="514" font-size="12" fill="#3d4757">Stop, SessionEnd write a line</text>
+  <text x="498" y="532" font-size="12" fill="#3d4757">exits 0 on every path</text>
+
+  <rect x="714" y="430" width="210" height="122" rx="6" fill="#ffffff" stroke="#5b6676"/>
+  <text x="728" y="454" font-size="14" font-weight="600" fill="#1b2230">rules sync (in the cli)</text>
+  <text x="728" y="476" font-size="12" fill="#3d4757">.relaybook/rules.md</text>
+  <text x="728" y="496" font-size="12" fill="#3d4757">into CLAUDE.md, AGENTS.md</text>
+  <text x="728" y="514" font-size="12" fill="#3d4757">as a block between markers</text>
+  <text x="728" y="532" font-size="12" fill="#3d4757">no git, no network</text>
+
+  <!-- data folder -->
+  <rect x="24" y="580" width="900" height="40" rx="6" fill="#ffffff" stroke="#5b6676" stroke-dasharray="5 4"/>
+  <text x="38" y="604" font-size="12" fill="#1b2230">Data folder, RELAYBOOK_HOME or ~/.relaybook: journal/  index.db  reviews/  spool/  logs/  connect/  rules-sync/</text>
+</svg>
