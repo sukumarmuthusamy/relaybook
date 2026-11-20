@@ -106,6 +106,13 @@ describe('the characters and words a source may hold', () => {
     expect(issues('```\n<!-- relaybook:end -->\n```\n')[0]).toMatchObject({ line: 2 });
   });
 
+  it('points the column at marker text in any letter case', () => {
+    const marker = (text: string) => issues(text).find((i) => i.message.includes('marker text'));
+    expect(marker('a\n<!-- relaybook:end -->\n')).toMatchObject({ line: 2, column: 6 });
+    expect(marker('a\n<!-- RELAYBOOK:END -->\n')).toMatchObject({ line: 2, column: 6 });
+    expect(marker('a\nsee Relaybook:Hash here\n')).toMatchObject({ line: 2, column: 5 });
+  });
+
   it('refuses a line that looks like a directive but is not exact', () => {
     expect(issues('<!--relaybook:only codex-->\n')[0]?.message).toContain('not spelt exactly');
     expect(issues('<!-- Relaybook:only codex -->\n')[0]?.message).toContain('not spelt exactly');

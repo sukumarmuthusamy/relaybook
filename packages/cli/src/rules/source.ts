@@ -244,7 +244,7 @@ export function parseSource(bytes: Uint8Array): SourceResult {
         bad(
           'This line has Relaybook marker text (relaybook:start, relaybook:end or relaybook:hash).',
           i + 1,
-          t.search(/relaybook:/) + 1,
+          t.search(/relaybook:/i) + 1,
           'Remove it; Relaybook writes those markers itself.',
         ),
       );
