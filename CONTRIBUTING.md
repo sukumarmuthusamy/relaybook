@@ -13,7 +13,7 @@ npm ci
 npm run build
 ```
 
-`npm ci` installs development tools only. The runtime dependencies are three packages, listed with reasons in [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md).
+`npm ci` installs the development tools and the three runtime dependencies, which are listed with reasons in [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md).
 
 ## Before you open a pull request
 
