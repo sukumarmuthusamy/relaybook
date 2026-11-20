@@ -3,6 +3,8 @@
 - Status: accepted. The evidence covers Windows, Linux and macOS on Node 24 and 26.
 - Date: 2026-11-16
 
+> Reading this now: the record was written while the code was built in stages, and "Phase 1" below is the stage that added the journal, the index and search. Some things it lists as still to do were done in that stage or left out of 0.1.0. The driver interface is `packages/core/src/store/driver.ts`. It picks `Database` or `DatabaseSync`, whichever the running Node has, so neither name warns. And 0.1.0 opens no other tool's SQLite store: Codex is read from its rollout files. The numbers are as measured at the time; [benchmarks.md](../benchmarks.md) has the current ones.
+
 ## Context
 
 The search index is a SQLite database with FTS5, rebuilt from the journal when needed. Readers also open other tools' SQLite stores read-only while those tools are running. There are two candidate drivers:

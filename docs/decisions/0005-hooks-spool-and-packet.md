@@ -5,7 +5,7 @@
 
 ## Context
 
-Handing a session from one tool to another needs three things the first phase didn't have: a record of how a session ended, a way to build a short note from it quickly enough to run when a new session starts, and a way to put that note in front of the next tool. Claude Code and Codex both run user commands at session events ("hooks") and give them a JSON object on stdin. A hook runs on every session start and every turn, inside the tool, so it can slow the tool down and it can break it.
+Handing a session from one tool to another needs three things the first build stage, which added the journal and search, didn't have: a record of how a session ended, a way to build a short note from it quickly enough to run when a new session starts, and a way to put that note in front of the next tool. Claude Code and Codex both run user commands at session events ("hooks") and give them a JSON object on stdin. A hook runs on every session start and every turn, inside the tool, so it can slow the tool down and it can break it.
 
 What the tools send, checked against `claude` 2.1.318 and `codex-cli 0.169.0-alpha.11.1` on Windows 11:
 
@@ -59,7 +59,7 @@ These were the options. The first was taken (see the end of this section):
 
 ### On the CI runners
 
-The `hooks-timing` CI job runs `bench/hooks.ts` on GitHub's Linux, Windows and macOS runners (Node 24.22.x, the same bundled hook, a store of 1,000 sessions). Its first run on this branch gave:
+The `hooks-timing` CI job runs `bench/hooks.ts` on GitHub's Linux, Windows and macOS runners (Node 24.22.x, the same bundled hook, a store of 1,000 sessions). Its first run, on the change that added the hooks, gave:
 
 | Measure (p95 over 50 runs, ms)              | Linux | Windows | macOS (reported) |
 | ------------------------------------------- | ----- | ------- | ---------------- |
