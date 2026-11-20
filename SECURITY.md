@@ -4,9 +4,11 @@ Relaybook reads your coding sessions and keeps a masked copy on your machine, so
 
 ## Reporting a vulnerability
 
-If the repository's **Security** tab shows **Report a vulnerability**, use it. That opens a private advisory that only you and the maintainer can see.
+Check the repository's **Security** tab first. If it shows **Report a vulnerability**, use it. That opens a draft advisory that only you and the repository's maintainers can see, and it's the one fully private route.
 
-If you don't see that option, don't put the details in a public issue or pull request. Open an issue that says only that you have a security report and asks for a private way to send it. Leave out what the flaw is and how to trigger it. The maintainer will reply with a private route.
+If you don't see that option, private reporting isn't turned on yet. Don't put the details in a public issue or pull request. Open an issue that says only that you have a security report and asks for a private way to send it. Leave out what the flaw is, which part of Relaybook it's in, and how to trigger it. The maintainer will reply there with a private route.
+
+That issue is public. It carries no details, but anyone can see that your GitHub account opened it, so it isn't anonymous. There's no anonymous route at the moment.
 
 A good report says what you did, what happened, and what you expected. A sample file that triggers it helps, as long as it's synthetic. Please don't send real transcripts or real secrets.
 

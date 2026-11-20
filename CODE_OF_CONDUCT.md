@@ -26,6 +26,8 @@ This applies in the repository's issues, pull requests, discussions and reviews,
 
 The maintainer may edit or remove comments, close threads, or block people who break these rules. We'll try to give a warning first, except where the behaviour is serious.
 
-To report a problem, open an issue that says only that you have a conduct concern. Leave out names and details. The maintainer will reply with a private way to continue. Reports are handled in private, and the reporter's name isn't shared.
+To report a problem, open an issue that says only that you have a conduct concern. Leave out names and details. The maintainer will reply there with a private way to continue.
 
-Relaybook has one maintainer, so there is nobody else to review a report about the maintainer. If your concern is about them, use GitHub's own tools for reporting abuse, which go to GitHub and not to this project.
+That first issue is public. It says nothing about the concern, but anyone can see that your GitHub account opened it, so the route isn't anonymous and the fact that you made a report isn't confidential. What you send through the private route afterwards isn't published, and the maintainer won't tell the person you reported who you are. If being seen to open the issue is a problem for you, or the concern is about someone's GitHub activity in general, use GitHub's own tools for reporting abuse instead. Those go to GitHub, not to this project.
+
+Relaybook has one maintainer, so there is nobody else to review a report about the maintainer. If your concern is about them, use GitHub's reporting tools.
