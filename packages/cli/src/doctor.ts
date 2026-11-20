@@ -108,6 +108,28 @@ export function checkModes(root: string): Check {
 /** Well-known SIDs that may hold access to a user's files: SYSTEM and Administrators. */
 const TRUSTED_SIDS = new Set(['S-1-5-18', 'S-1-5-32-544']);
 
+/**
+ * Groups that every installation has, with the same id everywhere. These are safe to name in
+ * output. Any other id belongs to one machine, domain or account, so doctor counts it and never
+ * prints it: doctor output is what people paste into bug reports.
+ */
+const WELL_KNOWN_SIDS = new Map([
+  ['S-1-1-0', 'Everyone'],
+  ['S-1-5-11', 'Authenticated Users'],
+  ['S-1-5-32-545', 'Users'],
+  ['S-1-15-2-1', 'ALL APPLICATION PACKAGES'],
+  ['S-1-15-2-2', 'ALL RESTRICTED APPLICATION PACKAGES'],
+]);
+
+/** Names the well-known ids and counts the rest, without printing an id that identifies someone. */
+function describeAccounts(sids: string[]): string {
+  const named = sids.flatMap((sid) => WELL_KNOWN_SIDS.get(sid) ?? []);
+  const unnamed = sids.length - named.length;
+  const parts = [...named];
+  if (unnamed > 0) parts.push(`${String(unnamed)} other ${unnamed === 1 ? 'account' : 'accounts'}`);
+  return parts.join(', ');
+}
+
 export interface AclEntry {
   sid: string;
   allow: boolean;
@@ -183,7 +205,7 @@ export function checkAcl(
   return {
     name: 'permissions',
     level: 'warn',
-    detail: `Other accounts can open the data folder: ${others.join(', ')}.`,
+    detail: `Other accounts can open the data folder: ${describeAccounts(others)}.`,
     fix: "Move RELAYBOOK_HOME into your user profile, or remove those entries in the folder's Security settings.",
   };
 }

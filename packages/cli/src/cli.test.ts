@@ -285,9 +285,59 @@ describe('doctor checks', () => {
     const open = `${out}Allow S-1-1-0\r\nDeny S-1-5-7\r\n`;
     expect(checkAcl('C:\\x', () => parseAcl(open))).toMatchObject({
       level: 'warn',
-      detail: 'Other accounts can open the data folder: S-1-1-0.',
+      detail: 'Other accounts can open the data folder: Everyone.',
     });
     expect(checkAcl('C:\\x', () => null).level).toBe('warn');
+  });
+
+  describe('never prints an account id', () => {
+    const ME = 'S-1-5-21-1004336348-1177238915-682003330-1001';
+    const PEER = 'S-1-5-21-1004336348-1177238915-682003330-1002';
+    const APP = 'S-1-15-3-1024-1065365936-1281604716-3511738428';
+    const ID = /S-1-\d/;
+    const acl = (...others: string[]): string =>
+      [`user ${ME}`, `Allow ${ME}`, 'Allow S-1-5-18', ...others.map((o) => `Allow ${o}`)].join(
+        '\r\n',
+      );
+
+    it('counts accounts that belong to one machine and names the ones that do not', () => {
+      const c = checkAcl('C:\\x', () => parseAcl(acl(PEER, APP, 'S-1-1-0', 'S-1-5-11')));
+      expect(c.level).toBe('warn');
+      expect(c.detail).toBe(
+        'Other accounts can open the data folder: Everyone, Authenticated Users, 2 other accounts.',
+      );
+      expect(`${c.detail} ${c.fix ?? ''}`).not.toMatch(ID);
+    });
+
+    it('says "1 other account" for one', () => {
+      expect(checkAcl('C:\\x', () => parseAcl(acl(PEER))).detail).toBe(
+        'Other accounts can open the data folder: 1 other account.',
+      );
+    });
+
+    it('counts a repeated account once', () => {
+      expect(checkAcl('C:\\x', () => parseAcl(acl(PEER, PEER))).detail).toBe(
+        'Other accounts can open the data folder: 1 other account.',
+      );
+    });
+
+    it('says nothing about ids when the folder is closed or cannot be read', () => {
+      expect(checkAcl('C:\\x', () => parseAcl(acl())).detail).not.toMatch(ID);
+      expect(checkAcl('C:\\x', () => null).detail).not.toMatch(ID);
+    });
+
+    // The real check, on a temp folder that other accounts can usually open on Windows. The text
+    // and --json both come from the same check lines, so both are searched.
+    it.runIf(process.platform === 'win32')(
+      'keeps ids out of doctor and doctor --json',
+      async () => {
+        const text = await run(['doctor']);
+        const data = await run(['doctor', '--json']);
+        expect(text.out).toContain('permissions');
+        expect(text.out).not.toMatch(ID);
+        expect(data.out).not.toMatch(ID);
+      },
+    );
   });
 
   it('flags an index its last writer left unfinished, or one with journal files gone', () => {
