@@ -21,7 +21,7 @@
   <!-- adapters -->
   <rect x="290" y="60" width="210" height="126" rx="6" fill="#ffffff" stroke="#5b6676"/>
   <text x="304" y="84" font-size="14" font-weight="600" fill="#1b2230">@relaybook/adapters</text>
-  <text x="304" y="108" font-size="12" fill="#3d4757">claude-code/  codex/</text>
+  <text x="304" y="108" font-size="12" fill="#3d4757">claude-code/ &#183; codex/</text>
   <text x="304" y="128" font-size="12" fill="#3d4757">find files, parse lines</text>
   <text x="304" y="148" font-size="12" fill="#3d4757">a bad line is counted,</text>
   <text x="304" y="166" font-size="12" fill="#3d4757">never thrown</text>
@@ -65,41 +65,43 @@
 
   <!-- users of core -->
   <line x1="738" y1="370" x2="738" y2="402" stroke="#3d4757" stroke-width="1.5"/>
-  <line x1="129" y1="402" x2="819" y2="402" stroke="#3d4757" stroke-width="1.5"/>
-  <line x1="129" y1="402" x2="129" y2="428" stroke="#3d4757" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <line x1="359" y1="402" x2="359" y2="428" stroke="#3d4757" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <line x1="589" y1="402" x2="589" y2="428" stroke="#3d4757" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <line x1="819" y1="402" x2="819" y2="428" stroke="#3d4757" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="131" y1="402" x2="830" y2="402" stroke="#3d4757" stroke-width="1.5"/>
+  <line x1="131" y1="402" x2="131" y2="428" stroke="#3d4757" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="364" y1="402" x2="364" y2="428" stroke="#3d4757" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="597" y1="402" x2="597" y2="428" stroke="#3d4757" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="830" y1="402" x2="830" y2="428" stroke="#3d4757" stroke-width="1.5" marker-end="url(#arrow)"/>
 
-  <rect x="24" y="430" width="210" height="122" rx="6" fill="#ffffff" stroke="#5b6676"/>
+  <rect x="24" y="430" width="213" height="132" rx="6" fill="#ffffff" stroke="#5b6676"/>
   <text x="38" y="454" font-size="14" font-weight="600" fill="#1b2230">@relaybook/cli</text>
   <text x="38" y="476" font-size="12" fill="#3d4757">the relaybook command</text>
-  <text x="38" y="496" font-size="12" fill="#3d4757">sync search handoff file</text>
-  <text x="38" y="514" font-size="12" fill="#3d4757">connect review rules</text>
-  <text x="38" y="532" font-size="12" fill="#3d4757">status doctor rebuild mcp</text>
+  <text x="38" y="494" font-size="12" fill="#3d4757">sync search handoff file</text>
+  <text x="38" y="512" font-size="12" fill="#3d4757">connect disconnect review</text>
+  <text x="38" y="530" font-size="12" fill="#3d4757">rules status doctor</text>
+  <text x="38" y="548" font-size="12" fill="#3d4757">rebuild mcp</text>
 
-  <rect x="254" y="430" width="210" height="122" rx="6" fill="#ffffff" stroke="#5b6676"/>
-  <text x="268" y="454" font-size="14" font-weight="600" fill="#1b2230">@relaybook/mcp</text>
-  <text x="268" y="476" font-size="12" fill="#3d4757">six tools over stdio</text>
-  <text x="268" y="496" font-size="12" fill="#3d4757">relay_search  relay_read</text>
-  <text x="268" y="514" font-size="12" fill="#3d4757">relay_file  relay_handoff</text>
-  <text x="268" y="532" font-size="12" fill="#3d4757">relay_review_status, _submit</text>
+  <rect x="257" y="430" width="213" height="132" rx="6" fill="#ffffff" stroke="#5b6676"/>
+  <text x="271" y="454" font-size="14" font-weight="600" fill="#1b2230">@relaybook/mcp</text>
+  <text x="271" y="476" font-size="12" fill="#3d4757">six tools over stdio</text>
+  <text x="271" y="494" font-size="12" fill="#3d4757">relay_search, relay_read</text>
+  <text x="271" y="512" font-size="12" fill="#3d4757">relay_file, relay_handoff</text>
+  <text x="271" y="530" font-size="12" fill="#3d4757">relay_review_status,</text>
+  <text x="271" y="548" font-size="12" fill="#3d4757">relay_review_submit</text>
 
-  <rect x="484" y="430" width="210" height="122" rx="6" fill="#ffffff" stroke="#5b6676"/>
-  <text x="498" y="454" font-size="14" font-weight="600" fill="#1b2230">@relaybook/hooks</text>
-  <text x="498" y="476" font-size="12" fill="#3d4757">node hook.js &lt;tool&gt; &lt;event&gt;</text>
-  <text x="498" y="496" font-size="12" fill="#3d4757">SessionStart: the packet</text>
-  <text x="498" y="514" font-size="12" fill="#3d4757">Stop, SessionEnd: a spool line</text>
-  <text x="498" y="532" font-size="12" fill="#3d4757">exits 0 on every path</text>
+  <rect x="490" y="430" width="213" height="132" rx="6" fill="#ffffff" stroke="#5b6676"/>
+  <text x="504" y="454" font-size="14" font-weight="600" fill="#1b2230">@relaybook/hooks</text>
+  <text x="504" y="476" font-size="12" fill="#3d4757">node hook.js &lt;tool&gt; &lt;event&gt;</text>
+  <text x="504" y="494" font-size="12" fill="#3d4757">SessionStart: the packet</text>
+  <text x="504" y="512" font-size="12" fill="#3d4757">Stop, SessionEnd: a spool line</text>
+  <text x="504" y="530" font-size="12" fill="#3d4757">exits 0 on every path</text>
 
-  <rect x="714" y="430" width="210" height="122" rx="6" fill="#ffffff" stroke="#5b6676"/>
-  <text x="728" y="454" font-size="14" font-weight="600" fill="#1b2230">rules sync (in the cli)</text>
-  <text x="728" y="476" font-size="12" fill="#3d4757">.relaybook/rules.md</text>
-  <text x="728" y="496" font-size="12" fill="#3d4757">into CLAUDE.md, AGENTS.md</text>
-  <text x="728" y="514" font-size="12" fill="#3d4757">as a block between markers</text>
-  <text x="728" y="532" font-size="12" fill="#3d4757">no git, no network</text>
+  <rect x="723" y="430" width="213" height="132" rx="6" fill="#ffffff" stroke="#5b6676"/>
+  <text x="737" y="454" font-size="14" font-weight="600" fill="#1b2230">rules sync (in the cli)</text>
+  <text x="737" y="476" font-size="12" fill="#3d4757">.relaybook/rules.md</text>
+  <text x="737" y="494" font-size="12" fill="#3d4757">into CLAUDE.md, AGENTS.md</text>
+  <text x="737" y="512" font-size="12" fill="#3d4757">as a block between markers</text>
+  <text x="737" y="530" font-size="12" fill="#3d4757">no git, no network</text>
 
   <!-- data folder -->
-  <rect x="24" y="580" width="900" height="40" rx="6" fill="#ffffff" stroke="#5b6676" stroke-dasharray="5 4"/>
-  <text x="38" y="604" font-size="12" fill="#1b2230">Data folder, RELAYBOOK_HOME or ~/.relaybook: journal/  index.db  reviews/  spool/  logs/  connect/  rules-sync/</text>
+  <rect x="24" y="584" width="912" height="40" rx="6" fill="#ffffff" stroke="#5b6676" stroke-dasharray="5 4"/>
+  <text x="38" y="608" font-size="12" fill="#3d4757">Data folder, RELAYBOOK_HOME or ~/.relaybook: journal/ &#183; index.db &#183; reviews/ &#183; spool/ &#183; logs/ &#183; connect/ &#183; rules-sync/</text>
 </svg>
