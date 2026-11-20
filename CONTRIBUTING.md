@@ -7,7 +7,7 @@ Thanks for looking. This page covers how to build Relaybook, what a change needs
 You need Node 24.15.0 or later and npm. The repository is a TypeScript monorepo, ESM only, with no native modules.
 
 ```bash
-git clone <the repository> relaybook
+git clone https://github.com/sukumarmuthusamy/relaybook.git
 cd relaybook
 npm ci
 npm run build

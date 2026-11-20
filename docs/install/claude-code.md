@@ -5,11 +5,13 @@ This sets up two things for one project: the MCP tools (`relay_search`, `relay_r
 There's no published package yet, so everything runs from a checkout. You need Node 24.15 or later.
 
 ```bash
-git clone <the repository> relaybook
+git clone https://github.com/sukumarmuthusamy/relaybook.git
 cd relaybook
 npm ci
 npm run build
 ```
+
+The build doesn't add a `relaybook` command to your `PATH`. Below, `/path/to/relaybook` is where you cloned it, and an example that starts with plain `relaybook` is short for `node /path/to/relaybook/packages/cli/dist/bin.js`. [Run it from your project](../../README.md#run-it-from-your-project) in the README shows the bash and PowerShell forms.
 
 `npm run build` also bundles the hook into `packages/hooks/dist/bundle/`. That's the file Claude Code runs, and the install writes its absolute path, so move the checkout and you have to run `connect` again.
 

@@ -10,7 +10,7 @@ npm run build
 node packages/cli/dist/bin.js --help
 ```
 
-The examples below use `relaybook` for `node packages/cli/dist/bin.js`. Most of their output comes from the test fixtures in `packages/adapters/fixtures/`, a few short synthetic sessions per tool plus one marked off the record. The `handoff`, `file` and `connect` examples come from a scratch Git repository where a Claude Code and a Codex session worked on a small calculator. Their folder names are shortened.
+The examples below use `relaybook` for `node <checkout>/packages/cli/dist/bin.js`, run from the project you're working in rather than from the checkout. [Run it from your project](../README.md#run-it-from-your-project) in the README shows the bash and PowerShell forms. Most of their output comes from the test fixtures in `packages/adapters/fixtures/`, a few short synthetic sessions per tool plus one marked off the record. The `handoff`, `file` and `connect` examples come from a scratch Git repository where a Claude Code and a Codex session worked on a small calculator. Their folder names are shortened.
 
 ## Where data lives
 

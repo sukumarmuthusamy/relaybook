@@ -6,36 +6,75 @@ You hit the usage limit halfway through a refactor, open Codex in the same folde
 
 It also gets a second tool to review your branch and carries the findings back to the session that will fix them, and it keeps `CLAUDE.md` and `AGENTS.md` in step from one rules file.
 
-This is the 0.1.0 source. It isn't published yet, so you build it from a checkout.
+This is the source for 0.1.0, which isn't released yet. Nothing is on npm, `relaybook --version` still prints `0.0.0`, and you build it from a checkout.
+
+[Install](#install) · [Handoff](#handoff) · [Review loop](#review-loop) · [Rules sync](#rules-sync) · [Memory](#memory) · [Privacy](#privacy) · [Limits](#limits) · [Commands](#commands) · [Docs](#docs)
 
 ## Install
 
-You need Node 24.15.0 or later. Git is optional, but the handoff's file and commit lines and the review loop use it. There are no native modules.
+You need Node 24.15.0 or later and npm. Git is optional, but the handoff's file and commit lines and the review loop use it. There are no native modules.
+
+### Build it
 
 ```bash
-git clone <the repository> relaybook
+git clone https://github.com/sukumarmuthusamy/relaybook.git
 cd relaybook
 npm ci
 npm run build
 ```
 
-The examples below write `relaybook` for `node /path/to/relaybook/packages/cli/dist/bin.js`. Run the `connect` commands in the project you want to use it in, not in the checkout.
+### Run it from your project
 
-**Claude Code.** This adds the MCP server and the session hooks to the project's `.mcp.json` and `.claude/settings.local.json`. Without `--write` it only prints what it would change.
+The build doesn't put a `relaybook` command on your `PATH`. You run the built file, `packages/cli/dist/bin.js`, with Node, from inside the project you want to use it in. Save its full path while you're still in the checkout, then go to your project.
+
+In bash or zsh:
 
 ```bash
+relaybook_bin="$PWD/packages/cli/dist/bin.js"
+cd ~/code/my-project
+node "$relaybook_bin" --version
+```
+
+In PowerShell:
+
+```powershell
+$relaybookBin = "$PWD\packages\cli\dist\bin.js"
+cd C:\code\my-project
+node $relaybookBin --version
+```
+
+`~/code/my-project` and `C:\code\my-project` stand for your own project. Both print `0.0.0`. The variable lasts as long as that shell. To type `relaybook` instead of `node ...`, define a function in the same shell:
+
+```bash
+relaybook() { node "$relaybook_bin" "$@"; }
+```
+
+```powershell
+function relaybook { node $relaybookBin @args }
+```
+
+To keep it, put the function in your shell profile with the full path written in place of the variable. From here on, `relaybook ...` in this README and in the docs is short for `node <checkout>/packages/cli/dist/bin.js ...`, and the captured runs below are written the same way.
+
+### Connect Claude Code
+
+This adds the MCP server and the session hooks to the project's `.mcp.json` and `.claude/settings.local.json`. Run it first without `--write`: it prints what it would change and writes nothing.
+
+```bash
+relaybook connect claude-code
 relaybook connect claude-code --write
 relaybook sync
 ```
 
-**Codex.** This writes `.codex/hooks.json` and prints a TOML table for the MCP server, which you add to `.codex/config.toml` yourself. Codex only runs a project's hooks after you trust the project and review the hooks once in its terminal UI.
+### Connect Codex
+
+This writes `.codex/hooks.json` and prints a TOML table for the MCP server, which you add to `.codex/config.toml` yourself. Codex only runs a project's hooks after you trust the project and review the hooks once in its terminal UI.
 
 ```bash
 relaybook connect codex --write
 relaybook sync
 ```
 
-Both commands keep a backup of every file they change, and `relaybook disconnect <tool> --write` puts things back. The full steps, and what we did and didn't test, are in [install/claude-code.md](docs/install/claude-code.md) and [install/codex.md](docs/install/codex.md). The Codex desktop app wasn't tested.
+Both commands keep a backup of every file they change, and `relaybook disconnect <tool> --write` puts things back. The hooks and the MCP entry point at the checkout by its absolute path, so if you move the checkout, run `connect` again. The full steps, and what we did and didn't test, are in [install/claude-code.md](docs/install/claude-code.md) and [install/codex.md](docs/install/codex.md). The Codex desktop app wasn't tested.
 
 ## Handoff
 
@@ -77,13 +116,27 @@ claude-code 5959ae9d-0375-4871-b06c-8bbf10932000, 2026-11-17 07:01 UTC (3 d ago)
 Choose with: relaybook handoff --session <session id>
 ```
 
-A packet reaches the next tool three ways. The session-start hook puts it in front of the model when a new session begins. `relaybook handoff --copy` puts it on the clipboard for any tool. The MCP tool `relay_handoff` returns it when a model asks. All three mask it, and everything a model receives sits in a fenced block labelled as past records, not instructions. [docs/handoff.md](docs/handoff.md) covers what's in a packet and how the session is chosen.
+A packet reaches the next tool in one of these ways:
+
+- The session-start hook puts it in front of the model when a new session begins.
+- `relaybook handoff --copy` puts it on the clipboard, and you paste it into any tool.
+- The MCP tool `relay_handoff` returns it when a model asks.
+
+All of them mask it, and everything a model receives sits in a fenced block labelled as past records, not instructions. Once it's in the next tool's conversation, that tool sends it to its model provider like anything else you type there; [Privacy](#privacy) says more. [docs/handoff.md](docs/handoff.md) covers what's in a packet and how the session is chosen.
 
 The hooks run as a new Node process each time. On the laptop in [docs/benchmarks.md](docs/benchmarks.md), a session start added 187 to 218 ms to a bare Node start, and a Stop or SessionEnd hook added 30 to 47 ms. The hooks exit 0 and print nothing on any error, so they can't stop your tool from starting.
 
 ## Review loop
 
-You finish a change in one tool and want another to look at it before it merges. The builder asks for a review, the reviewing tool reads a brief and files findings, and the builder's next session starts with the ones still open.
+You finish a change in one tool and want another to look at it before it merges. The tool that wrote the change is the builder; the other is the reviewer.
+
+1. In the repository, on the branch to review, you run `relaybook review request`. It writes a brief and records the request.
+2. The reviewer reads the brief, from the path Relaybook printed or through the MCP tool `relay_review_status`.
+3. The reviewer files findings with the MCP tool `relay_review_submit`, or you save them as JSON and run `relaybook review import`.
+4. The builder's next session starts with the findings that are still open, after the handoff packet.
+5. You close each one with `relaybook review resolve` or `relaybook review dismiss`.
+
+Here Claude Code was the builder and Codex the reviewer:
 
 ```
 $ relaybook review request --to codex --base master --session 5959ae9d
@@ -94,7 +147,7 @@ The brief quotes what was asked in claude-code session 5959ae9d.
 Tell codex: read the brief at the path above, or call relay_review_status with review_id "rBN5136BH" and brief true, then file findings with relay_review_submit (or `relaybook review import rBN5136BH --file findings.json`).
 ```
 
-The reviewer files findings through the `relay_review_submit` MCP tool, or you run `relaybook review import`. Here two findings came in by `import`. The next handoff from that project carries the open ones:
+In this run the two findings came in by `relaybook review import`. The next handoff from that project carries the open ones:
 
 ```
 $ relaybook review show rBN5136BH
@@ -121,7 +174,7 @@ Open review findings: 1 high, 1 low
 
 The `...` stands for the packet's first lines, the same as in the handoff section. Only the command line can close a finding, with `relaybook review resolve` or `dismiss`. No MCP tool can.
 
-The brief is a file in your repository under `.relaybook/local/`, and Relaybook writes it only after git confirms the path is ignored. The findings are lines in a log in the data folder. The reviewer's name is whatever the other tool called itself, so Relaybook labels it self-reported. [docs/review-loop.md](docs/review-loop.md) has the limits and the protections.
+The brief is a file in your repository under `.relaybook/local/`, and Relaybook writes it only after git confirms the path is ignored. The findings are lines in a log in the data folder. The reviewing tool reads the brief into its own conversation, so its model provider sees what the brief quotes. The reviewer's name is whatever the other tool called itself, so Relaybook labels it self-reported. [docs/review-loop.md](docs/review-loop.md) has the limits and the protections.
 
 ## Rules sync
 
@@ -191,7 +244,9 @@ Search is keyword search, with no stemming and no embeddings, so it needs no mod
 
 ## Privacy
 
-Everything stays on your machine. Relaybook makes no network requests and sends no telemetry. The journal, the index, the review log and the logs live in one folder, `~/.relaybook` or whatever `RELAYBOOK_HOME` names. Your tools' own folders, `~/.claude` and `~/.codex`, are only read.
+Relaybook keeps what it stores on your machine. It makes no network requests of its own and sends no telemetry. The journal, the index, the review log and the logs live in one folder, `~/.relaybook` or whatever `RELAYBOOK_HOME` names. Your tools' own folders, `~/.claude` and `~/.codex`, are only read.
+
+What Relaybook hands to a coding tool is a different matter. A packet from the session-start hook, a result from an MCP tool, a review brief, or a packet you paste from the clipboard becomes part of that tool's conversation, and Claude Code and Codex send their conversations to their model provider. From there the text is handled under that tool's and provider's terms, not by Relaybook. It's masked before it's handed over, with the gaps below. [docs/privacy.md](docs/privacy.md#what-leaves-your-machine) lists each route.
 
 Text is masked before it's written anywhere Relaybook manages. There are 41 rules for provider keys, tokens, private keys, headers and passwords in URLs and command lines, an entropy check for random-looking values next to a secret-looking name, and a way to add your own patterns. A secret becomes `[masked:github-token]`, or whichever rule matched. Tool output is never stored, only a one-line summary and the exit code.
 
@@ -231,6 +286,8 @@ Stored text can reach a model, and some of it came from places you don't control
 Every command takes `--json` and `--help`. [docs/commands.md](docs/commands.md) has the options, the exit codes and more output.
 
 ## Docs
+
+[docs/architecture.md](docs/architecture.md) explains the packages in this diagram and how data moves between them.
 
 ![Relaybook's packages and what flows between them: transcripts are read by adapters, masked in core, kept in the journal and index, and reach you through the CLI, the MCP server and hooks. Reviews and rules sync sit beside them.](docs/assets/architecture.svg)
 
