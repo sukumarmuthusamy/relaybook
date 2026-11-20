@@ -251,13 +251,24 @@ $ relaybook doctor
 FAIL node: Node 24.14.0 is older than 24.15.0.
      Fix: Install Node 24.15.0 or later.
 ok   sqlite: SQLite 3.51.2 with FTS5 (node:sqlite DatabaseSync)
+warn permissions: Other accounts can open the data folder: 5 other accounts.
+     Fix: Move RELAYBOOK_HOME into your user profile, or remove those entries in the folder's Security settings.
 ok   lock: No writer is running.
-ok   journal: 3 session file(s), all readable.
-ok   cursors: 4 source file(s) tracked.
-ok   index: Schema 3, 3 session(s), level with the journal.
+ok   reviews: 1 review log(s), all readable.
+ok   journal: 5 session file(s), all readable.
+ok   cursors: 6 source file(s) tracked.
+ok   index: Schema 3, 5 session(s), level with the journal.
+ok   spool: no hook lines waiting.
+ok   hooks: no hook problems logged.
+ok   connect backups: nothing to restore.
+ok   connect claude-code: not connected in this project. To hand sessions off automatically: relaybook connect claude-code --write
+ok   connect codex: not connected in this project. To hand sessions off automatically: relaybook connect codex --write
+warn rules: CLAUDE.md is without the managed block.
+     Fix: relaybook rules sync --write
+ok   rules writes: No unfinished rules write.
 ```
 
-That run was on a machine with an old Node, which is why the first check fails. The permissions line, left out here, warned that other accounts could open the data folder, because the example used a temp folder. On Linux and macOS the check looks for group or other permission bits. On Windows it reads the folder's access list and flags any account other than you, SYSTEM and Administrators.
+That run was on Windows with an old Node, which is why the first check fails and the command exits 4. The permissions warning is there because the example's data folder was in a temp folder. On Linux and macOS the check looks for group or other permission bits. On Windows it reads the folder's access list and flags any account other than you, SYSTEM and Administrators. It names the well-known groups (Everyone, Authenticated Users, Users) and counts the other accounts, and it never prints an account id, because people paste this output into bug reports.
 
 ## rebuild
 
@@ -296,13 +307,13 @@ That writes `.mcp.json` in the folder, and Claude Code asks you to approve the s
 
 ## Exit codes
 
-| Code | Meaning                                                                                                        |
-| ---- | -------------------------------------------------------------------------------------------------------------- |
-| 0    | Done.                                                                                                          |
-| 1    | It failed: a missing index, a bad config file, an unreadable data folder. The message says how to fix it.      |
-| 2    | The command line was wrong: an unknown command or option, or a bad value.                                      |
-| 3    | Another Relaybook command is writing to the data folder. Wait for it to finish and run the command again.      |
-| 4    | `doctor` found a problem it marks FAIL, or `rules check` found a tool file out of step. Warnings alone exit 0. |
+| Code | Meaning                                                                                                                                                                    |
+| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | Done.                                                                                                                                                                      |
+| 1    | It failed: a missing index, a bad config file, an unreadable data folder. The message says how to fix it.                                                                  |
+| 2    | The command line was wrong: an unknown command or option, or a bad value.                                                                                                  |
+| 3    | Another Relaybook command is writing to the data folder. Wait for it to finish and run the command again.                                                                  |
+| 4    | `doctor` found a problem it marks FAIL, `rules check` found a tool file out of step, or `rules sync --write` or `rules diff --pull` refused a file. Warnings alone exit 0. |
 
 Errors go to stderr as two lines, what happened and how to fix it:
 
