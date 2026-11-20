@@ -2,7 +2,7 @@
 
 You finish a change in Claude Code and want Codex to look at it before it merges. Then the findings have to get back to the session that will fix them, without anyone pasting text between two windows. The review loop does that: the builder asks for a review, the reviewing tool reads what it needs and files findings, and the builder's next session starts with the ones still open.
 
-Everything stays on your machine. The brief is a file in your repository that git ignores. The findings are lines in a log in Relaybook's data folder.
+Relaybook keeps both halves on your machine. The brief is a file in your repository that git ignores. The findings are lines in a log in Relaybook's data folder. The reviewing tool reads the brief into its own conversation, though, so it goes to that tool's model provider like anything else the tool reads; see [privacy.md](privacy.md#what-leaves-your-machine).
 
 ## The loop
 

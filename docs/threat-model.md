@@ -19,7 +19,7 @@ This page lists what Relaybook is defending, from whom, and where the defence st
 | Another user on the same machine         | Read files your account's access list lets them read.                                                         |
 | The coding tools                         | Write the files Relaybook reads. A new version may change a format. Trusted to be the tool, not to be stable. |
 
-Out of scope: someone with your account (they can read your transcripts directly), malware on the machine, and a network attacker, because Relaybook makes no network requests.
+Out of scope: someone with your account (they can read your transcripts directly), malware on the machine, and a network attacker, because Relaybook makes no network requests. Also out of scope is what Claude Code, Codex and their model providers do with text Relaybook hands them: once a packet, a brief or an MCP result is in a tool's conversation, it goes wherever that tool sends it. See [privacy.md](privacy.md#what-leaves-your-machine).
 
 ## Threats and what's in place
 

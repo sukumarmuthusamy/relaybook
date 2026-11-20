@@ -2,7 +2,20 @@
 
 Relaybook reads your coding tools' session transcripts, so it handles whatever you and the model typed: code, paths, commands and sometimes secrets. This page says what it keeps, where it keeps it, how secrets are masked, and what that doesn't protect against.
 
-Nothing leaves your machine. Relaybook makes no network requests and sends no telemetry. The MCP server answers only the tool that started it, over stdin and stdout. What it does hand to a model is a handoff packet at session start, covered [below](#handoff-packets-hooks-and-the-clipboard).
+## What leaves your machine
+
+Relaybook itself sends nothing anywhere. It makes no network requests and sends no telemetry. The MCP server answers only the tool that started it, over stdin and stdout, and the git commands it runs read the local repository and never contact a remote.
+
+The coding tools are different. Text that Relaybook hands to Claude Code or Codex becomes part of that tool's conversation, and the tool sends its conversation to its model provider to get an answer. That happens through these routes:
+
+- the session-start hook, which gives the tool a handoff packet and any open review findings
+- the MCP tools, which return search results, past prompts and replies, file history, packets and review briefs when a model calls them
+- a review brief the reviewing tool reads from your repository
+- a packet you copy with `relaybook handoff --copy` and paste into a tool
+
+Relaybook masks all of it before it's handed over, with the gaps in [What masking misses](#what-masking-misses). After that, where the text goes and how long it's kept is up to the tool and its provider, under their terms and your settings with them. Relaybook can't see or change that. If a session holds something you don't want carried into another tool's conversation, keep it [off the record](#keeping-a-session-off-the-record).
+
+The rest of this page covers what Relaybook stores on your machine and how each route works.
 
 ## What's stored
 
@@ -61,7 +74,7 @@ A handoff packet is built from the index, from the newest lines of one transcrip
 - **Git.** The file and commit lines come from `git status` and `git log` run in the session's folder, with the optional locks, the file system monitor, pagers and external diff programs turned off, a one-second timeout and a size cap. File names and commit subjects are masked like any other text. A repository whose own config names a program Git would run is refused, and the line says `git not available`.
 - **The clipboard.** `relaybook handoff --copy` puts the masked, fenced packet on the clipboard, which other programs can read. Nothing else puts anything there.
 
-A packet carries your prompts, which can include secrets with no recognisable shape, the same as the journal does. If you hand a packet to a different tool, you're sending that tool the text of your own earlier prompts.
+A packet carries your prompts, which can include secrets with no recognisable shape, the same as the journal does. If you hand a packet to a different tool, you're sending that tool, and through it that tool's model provider, the text of your own earlier prompts.
 
 ## Rules sync
 
