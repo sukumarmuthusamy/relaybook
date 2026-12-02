@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  symlinkSync,
+} from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EXIT } from '../io.ts';
@@ -195,9 +203,10 @@ describe('rules sync', () => {
     const backups = rig.json(r)['backups'] as string[];
     expect(backups).toHaveLength(1);
     const backup = backups[0] ?? '';
-    expect(path.dirname(backup).startsWith(path.join(rig.home, 'rules-sync', 'backups'))).toBe(
-      true,
-    );
+    // The data folder is canonical, so compare with the resolved temp path: macOS
+    // runners reach it through /var -> /private/var, Windows ones through an 8.3 name.
+    const backupDir = path.join(realpathSync.native(rig.home), 'rules-sync', 'backups');
+    expect(path.dirname(backup).startsWith(backupDir)).toBe(true);
     expect(existsSync(backup)).toBe(true);
     expect(readFileSync(backup, 'utf8')).toBe(edited);
     const after = rig.read('CLAUDE.md');

@@ -2,7 +2,14 @@
 // write can fail, or a file can change, at a chosen step.
 
 import { acquireLock, ensureHome, homeAt, Masker } from '@relaybook/core';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ConnectFs } from '../connect/fs.ts';
@@ -209,15 +216,18 @@ describe('an unfinished write', () => {
         files: [{ file: path.join(rig.repo, 'CLAUDE.md'), backup: path.join(rig.dir, 'b.bak') }],
       }),
     );
+    // Messages name the record under the canonical data folder, which differs from the
+    // raw temp path where it is a symlink (macOS /var) or an 8.3 name (Windows runners).
+    const shown = path.join(realpathSync.native(rulesSync()), path.basename(marker));
     const doctor = await runDoctor();
     const check = doctor.checks.find((c) => c.name === 'rules writes');
     expect(check).toMatchObject({ level: 'fail' });
     expect(check?.fix).toContain('CLAUDE.md');
-    expect(check?.fix).toContain(`delete ${marker}`);
+    expect(check?.fix).toContain(`delete ${shown}`);
     const before = bytes('CLAUDE.md');
     const r = await rig.run(['sync', '--write']);
     expect(r.code).toBe(EXIT.error);
-    expect(r.err).toContain(marker);
+    expect(r.err).toContain(shown);
     expect(bytes('CLAUDE.md').equals(before)).toBe(true);
     // Nothing to write means nothing is refused.
     writeFileSync(path.join(rig.repo, 'CLAUDE.md'), '# Mine\n');
