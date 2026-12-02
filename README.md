@@ -40,7 +40,7 @@ In PowerShell:
 ```powershell
 $relaybookBin = "$PWD\packages\cli\dist\bin.js"
 cd C:\code\my-project
-node $relaybookBin --version
+node "$relaybookBin" --version
 ```
 
 `~/code/my-project` and `C:\code\my-project` stand for your own project. Both print `0.0.0`. The variable lasts as long as that shell. To type `relaybook` instead of `node ...`, define a function in the same shell:
@@ -50,10 +50,10 @@ relaybook() { node "$relaybook_bin" "$@"; }
 ```
 
 ```powershell
-function relaybook { node $relaybookBin @args }
+function relaybook { node "$relaybookBin" @args }
 ```
 
-To keep it, put the function in your shell profile with the full path written in place of the variable. From here on, `relaybook ...` in this README and in the docs is short for `node <checkout>/packages/cli/dist/bin.js ...`, and the captured runs below are written the same way.
+To keep it, put the function in your shell profile with the full path written in place of the variable, inside the quotes, so a path with a space in it still works. From here on, `relaybook ...` in this README and in the docs is short for `node <checkout>/packages/cli/dist/bin.js ...`, and the captured runs below are written the same way.
 
 ### Connect Claude Code
 
