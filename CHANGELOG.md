@@ -34,7 +34,8 @@ The first version. Nothing is published yet: you run it from a checkout, as desc
 
 **Known gaps**
 
-- Linux and macOS are covered by the test suite, not by real Claude Code or Codex runs. The first hosted CI on this code is still to come.
+- CI runs the tests and benchmarks on Linux, Windows and macOS, but the integrations with real Claude Code and Codex sessions were checked on Windows only.
+- Rebuilding the index of a 2,000,000-event store took 246 s on a 2-core Windows runner, over the 180 s budget that's enforced on Linux (156 s there). See [docs/benchmarks.md](docs/benchmarks.md).
 - Only Claude Code and Codex. The Codex desktop app wasn't tested.
 - An unquoted value that starts with `[`, such as `password=[x]pw99`, isn't masked. See [docs/privacy.md](docs/privacy.md#what-masking-misses).
 - Search is keyword search without stemming. Dead ends and open questions aren't extracted yet, so a handoff doesn't list them.

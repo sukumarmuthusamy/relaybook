@@ -124,7 +124,7 @@ A packet reaches the next tool in one of these ways:
 
 All of them mask it, and everything a model receives sits in a fenced block labelled as past records, not instructions. Once it's in the next tool's conversation, that tool sends it to its model provider like anything else you type there; [Privacy](#privacy) says more. [docs/handoff.md](docs/handoff.md) covers what's in a packet and how the session is chosen.
 
-The hooks run as a new Node process each time. On the laptop in [docs/benchmarks.md](docs/benchmarks.md), a session start added 187 to 218 ms to a bare Node start, and a Stop or SessionEnd hook added 30 to 47 ms. The hooks exit 0 and print nothing on any error, so they can't stop your tool from starting.
+The hooks run as a new Node process each time. On GitHub's hosted runners, with a store of 1,000 sessions, a session start added 62 to 70 ms at p95 to a bare Node start on Linux and 163 to 235 ms on Windows, close to the 250 ms Windows limit. A Stop or SessionEnd hook finished in under 40 ms on Linux and 86 ms on Windows. [docs/benchmarks.md](docs/benchmarks.md#hooks) has every row, including a Windows row that met its limit only on the second measurement. The hooks exit 0 and print nothing on any error, so they can't stop your tool from starting.
 
 ## Review loop
 
@@ -240,7 +240,7 @@ Each result is a prompt and everything that followed it. `relaybook file calc.js
 
 A model can ask the same questions over MCP. `relaybook mcp` serves six tools over stdio: `relay_search`, `relay_read`, `relay_file`, `relay_handoff`, `relay_review_status` and `relay_review_submit`.
 
-Search is keyword search, with no stemming and no embeddings, so it needs no model and no download. On a generated store of 10,000 sessions and 2,000,000 events, search took 13 ms at the median and 40 ms at the 95th percentile. That ran on a 2015 laptop with Node 24.14.0, which is older than the 24.15.0 the package requires, so treat the numbers as provisional. Rebuilding the index from the journal took 265 seconds there, which misses our 180 second budget. [docs/benchmarks.md](docs/benchmarks.md) has the commands, the machine and every other number, and says which results come from earlier runs on other systems.
+Search is keyword search, with no stemming and no embeddings, so it needs no model and no download. On a generated store of 10,000 sessions and 2,000,000 events, on GitHub's 2-core Linux runner with Node 24.22.3 and SQLite 3.54.1, search took 10 ms at the median and 29 ms at the 95th percentile, and rebuilding the index from the journal took 156 seconds, inside our 180 second budget. That budget is enforced on Linux only. The Windows runner took 246 seconds for the same rebuild, which misses it, and macOS took 72. [docs/benchmarks.md](docs/benchmarks.md) has the commands, the machines, every other number, and an older set from a slower laptop.
 
 ## Privacy
 
@@ -259,13 +259,13 @@ Stored text can reach a model, and some of it came from places you don't control
 ## Limits
 
 - Only Claude Code and Codex. Their file formats were checked against `claude-code 2.1.318` and `codex-cli 0.169.0-alpha.11.1` on Windows. A newer version may change a format, and `relaybook sync` counts what it can't read instead of failing.
-- Linux and macOS are covered by the test suite and not by real tool sessions. Hosted CI hasn't run on the latest commits, which add the review loop and rules sync, so the Linux and macOS numbers in [docs/benchmarks.md](docs/benchmarks.md) are from earlier ones.
+- CI runs the test suite and the benchmarks on Linux, Windows and macOS. The integrations with real Claude Code and Codex sessions were checked on Windows only.
 - The Codex desktop app wasn't tested, and Codex's hooks need a trusted project and a one-time review in its terminal UI.
 - A handoff lists what happened. It doesn't summarize, it doesn't say what to do next, and it can't list dead ends or open questions, because nothing extracts them yet.
 - A session that was killed has no stop record, and its packet says so.
 - Search is keyword search without stemming: `parse` doesn't find `parser`.
 - The masking gap above, and the fact that nobody outside the project has reviewed the threat model.
-- The rebuild misses its time budget on the slowest machine we measured. There's no benchmark yet that shows whether a handoff helps a model answer better.
+- Rebuilding the index of a 2,000,000-event store takes about four minutes on a 2-core Windows machine, over the three-minute budget that's enforced on Linux. There's no benchmark yet that shows whether a handoff helps a model answer better.
 
 ## Commands
 
