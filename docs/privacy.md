@@ -15,6 +15,8 @@ The coding tools are different. Text that Relaybook hands to Claude Code or Code
 
 Relaybook masks all of it before it's handed over, with the gaps in [What masking misses](#what-masking-misses). After that, where the text goes and how long it's kept is up to the tool and its provider, under their terms and your settings with them. Relaybook can't see or change that. If a session holds something you don't want carried into another tool's conversation, keep it [off the record](#keeping-a-session-off-the-record).
 
+One more route isn't masked. [Rules sync](#rules-sync) copies `.relaybook/rules.md` into `CLAUDE.md` and `AGENTS.md` as you wrote it, and Claude Code and Codex read those files into their conversations. Whatever the rules file holds, a secret included, reaches their model providers unchanged.
+
 The rest of this page covers what Relaybook stores on your machine and how each route works.
 
 ## What's stored
@@ -78,7 +80,7 @@ A packet carries your prompts, which can include secrets with no recognisable sh
 
 ## Rules sync
 
-`relaybook rules` copies the text of `.relaybook/rules.md` into `CLAUDE.md` and `AGENTS.md`. That text is yours; it isn't taken from a session. It's scanned for secrets with the masking rules, and a hit is a warning with the rule and the line number. The match isn't printed, and the file isn't changed, so a secret in the source is copied to the tool files. What `rules` prints, diffs included, is masked before it is shown.
+`relaybook rules` copies the text of `.relaybook/rules.md` into `CLAUDE.md` and `AGENTS.md`. That text is yours; it isn't taken from a session. It's scanned for secrets with the masking rules, and a hit is a warning with the rule and the line number. The match isn't printed, and the file isn't changed, so a secret in the source is copied to the tool files. Claude Code reads `CLAUDE.md` and Codex reads `AGENTS.md` into their conversations, so from there the secret goes to their model providers, unmasked. Take it out of the source. What `rules` prints, diffs included, is masked before it is shown.
 
 A write backs up the files it will change into `rules-sync/` in the data folder and deletes the backups when it succeeds. A backup stays when a put-back fails, and when `--force` discarded a hand edit (the five newest are kept). Those backups hold the text of your project's rules files as they were, unmasked, because they're copies of files you wrote. `relaybook doctor` reports one that was left behind. Rules sync keeps no session text and logs no rule text.
 

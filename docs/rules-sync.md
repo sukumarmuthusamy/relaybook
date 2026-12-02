@@ -74,7 +74,7 @@ Text only AGENTS.md gets.
 
 Relaybook refuses a source that is over 256 KiB, isn't valid UTF-8, holds a NUL, an escape character or another control character other than tab and line breaks, or holds a bidirectional control character (that includes the left-to-right and right-to-left marks). It also refuses a line with `relaybook:start`, `relaybook:end` or `relaybook:hash` in it, in any letter case, a line that starts like a Relaybook comment but isn't a tool section line, even in a code block, and a rendered body that leaves a code fence open. Each error names the line and column.
 
-The source is scanned for secrets with the same rules that mask stored data. A hit is a warning with the rule and the line number; the match itself is never printed, and the file isn't changed. Rules sync copies the text as written, so a secret in the source ends up in the tool files too. Take it out.
+The source is scanned for secrets with the same rules that mask stored data. A hit is a warning with the rule and the line number; the match itself is never printed, and the file isn't changed. Rules sync copies the text as written, so a secret in the source ends up in the tool files too, and Claude Code and Codex read those files into their conversations and send them to their model providers. Take it out.
 
 ```
 Warning: line 4 of .relaybook/rules.md looks like it holds a secret (rule anthropic-key). Relaybook did not change the file; it is copied into the tool files as written.
