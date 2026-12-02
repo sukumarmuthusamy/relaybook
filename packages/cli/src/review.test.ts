@@ -31,13 +31,24 @@ let repo: string;
 let env: NodeJS.ProcessEnv;
 let head: string;
 
+/**
+ * Keeps git from starting its own maintenance after a commit. Newer git runs it in the
+ * background, where it can change `.git/objects` while a test copies the repository.
+ */
+const NO_MAINTENANCE = ['-c', 'maintenance.auto=false', '-c', 'gc.auto=0'];
+
 function g(cwd: string, ...args: string[]): string {
+  return gWith({}, cwd, ...args);
+}
+
+function gWith(extraEnv: NodeJS.ProcessEnv, cwd: string, ...args: string[]): string {
   if (git === null) throw new Error('git is not installed');
   return execFileSync(
     git,
     [
       '-C',
       cwd,
+      ...NO_MAINTENANCE,
       '-c',
       'core.autocrlf=false',
       '-c',
@@ -46,7 +57,7 @@ function g(cwd: string, ...args: string[]): string {
       'user.email=t@example.com',
       ...args,
     ],
-    { encoding: 'utf8', env: gitEnv() },
+    { encoding: 'utf8', env: { ...gitEnv(), ...extraEnv } },
   );
 }
 
@@ -126,6 +137,19 @@ async function request(...args: string[]): Promise<string> {
 }
 
 describe('review request', () => {
+  realGit('builds test repositories without starting git maintenance', () => {
+    const dir = path.join(root, 'no-maintenance');
+    mkdirSync(dir);
+    g(dir, 'init', '-q');
+    writeFileSync(path.join(dir, 'a.txt'), 'one\n');
+    g(dir, 'add', '.');
+    const trace = path.join(root, 'no-maintenance.trace.json');
+    gWith({ GIT_TRACE2_EVENT: trace }, dir, 'commit', '-q', '-m', 'first');
+    const events = readFileSync(trace, 'utf8').split('\n');
+    expect(events.some((e) => e.includes('"event":"exit"'))).toBe(true);
+    expect(events.filter((e) => e.includes('"event":"child_start"'))).toEqual([]);
+  });
+
   realGit('writes a brief, records the request and prints how to hand it over', async () => {
     const r = await run(['review', 'request', '--to', 'codex']);
     expect(r.code).toBe(EXIT.ok);
