@@ -189,11 +189,15 @@ export interface BriefInput {
   statLines?: number;
 }
 
-function submitExample(rid: string, head: string): string {
+/**
+ * The JSON a reviewer files. Its `reviewer` is the tool the review was requested for; with
+ * no --to it's an example, and the text after it says what to put there.
+ */
+function submitExample(rid: string, head: string, reviewer: Tool): string {
   return JSON.stringify(
     {
       review_id: rid,
-      reviewer: 'codex',
+      reviewer,
       head,
       findings: [
         {
@@ -275,9 +279,12 @@ function renderOnce(i: BriefInput, statLines: number): string {
     `Call \`relay_review_status\` with \`review_id\` "${i.rid}" for the findings so far, then \`relay_review_submit\` with:`,
     '',
     '```json',
-    submitExample(i.rid, f.head),
+    submitExample(i.rid, f.head, i.toTool ?? 'codex'),
     '```',
     '',
+    ...(i.toTool === null
+      ? ['Set `reviewer` to the tool filing the findings, such as claude-code or codex.', '']
+      : []),
     `Each finding has a severity (high, medium or low), an optional file and line, and text. Filing the same finding twice adds nothing. If the tool is not available, write the same JSON to a file and run \`relaybook review import ${i.rid} --file findings.json\` in this repository.`,
     '',
   );

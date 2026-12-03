@@ -404,6 +404,37 @@ describe('renderBrief', () => {
   });
   const brief = (f: GitFacts): string =>
     renderBrief({ rid: RID, facts: f, intent: NO_INTENT, toTool: 'codex', masker: env.masker });
+  const example = (text: string): { reviewer: unknown } => {
+    const m = /```json\n([\s\S]*?)\n```/.exec(text);
+    return JSON.parse(m?.[1] ?? '{}') as { reviewer: unknown };
+  };
+
+  it.each(['claude-code', 'codex'] as const)(
+    'names %s as the reviewer in the example it asks for',
+    (toTool) => {
+      const text = renderBrief({
+        rid: RID,
+        facts: facts(),
+        intent: NO_INTENT,
+        toTool,
+        masker: env.masker,
+      });
+      expect(example(text).reviewer).toBe(toTool);
+      expect(text).not.toContain('Set `reviewer`');
+    },
+  );
+
+  it('says what to put in reviewer when no tool was named', () => {
+    const text = renderBrief({
+      rid: RID,
+      facts: facts(),
+      intent: NO_INTENT,
+      toTool: null,
+      masker: env.masker,
+    });
+    expect(example(text).reviewer).toBe('codex');
+    expect(text).toContain('Set `reviewer` to the tool filing the findings');
+  });
 
   it('fits in 32 KiB however long the diff is, by cutting the stat', () => {
     const stat = Array.from(
