@@ -124,7 +124,7 @@ A packet reaches the next tool in one of these ways:
 
 All of them mask it, and everything a model receives sits in a fenced block labelled as past records, not instructions. Once it's in the next tool's conversation, that tool sends it to its model provider like anything else you type there; [Privacy](#privacy) says more. [docs/handoff.md](docs/handoff.md) covers what's in a packet and how the session is chosen.
 
-The hooks run as a new Node process each time. On GitHub's hosted runners, with a store of 1,000 sessions, a session start added 62 to 70 ms at p95 to a bare Node start on Linux and 163 to 235 ms on Windows, close to the 250 ms Windows limit. A Stop or SessionEnd hook finished in under 40 ms on Linux and 86 ms on Windows. [docs/benchmarks.md](docs/benchmarks.md#hooks) has every row, including a Windows row that met its limit only on the second measurement. The hooks exit 0 and print nothing on any error, so they can't stop your tool from starting.
+The hooks run as a new Node process each time. On GitHub's hosted runners, with a store of 1,000 sessions, a session start added 62 to 70 ms at p95 to a bare Node start on Linux and 163 to 235 ms on Windows, close to the 250 ms Windows limit; one Windows row took 281 ms on its first measurement and 202 ms on the second. A Stop or SessionEnd hook finished in under 40 ms on Linux and 86 ms on Windows. [docs/benchmarks.md](docs/benchmarks.md#hooks) has every row. The hooks exit 0 and print nothing on any error, so they can't stop your tool from starting.
 
 ## Review loop
 

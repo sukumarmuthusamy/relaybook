@@ -23,7 +23,7 @@ npx vitest run packages/core/src/mask/corpus.test.ts
 
 ## Where the current numbers come from
 
-They're from one manual run of the CI workflow, run 46945558638, on commit `f9d1fd0`, on 2026-12-02. The commits after it change tests only, so the measured code and the benchmarks are the same.
+They're from one manual run of the CI workflow, run 46945558638, on commit `f9d1fd0`, on 2026-12-02. The benchmark and hook timing jobs of that run succeeded. The run as a whole failed, on a macOS test that a later commit fixed. Later commits change the tests, the docs, `connect`, and how the package is built, not the code these benchmarks time.
 
 |        | Linux                                     | Windows                                                                 | macOS                                  |
 | ------ | ----------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------- |
@@ -60,7 +60,7 @@ When a hook row misses its gate, `bench/hooks.ts` measures every row once more. 
 | Search p95              | 28.9 ms      | 30.4 ms           | 21.1 ms         | under 60 ms |
 | Sync of one new session | 67 and 53 ms | 131 and 92 ms     | 68 and 56 ms    | under 2 s   |
 
-Linux met every budget, with 24 seconds to spare on the rebuild. **Windows missed the rebuild budget by 66 seconds.** The budget is only enforced on Linux, so the run still passed, but on a 2-core Windows machine a full rebuild of a store this size takes about four minutes. macOS met every budget. A normal `relaybook sync` reads only what's new; the rebuild time matters when you run `relaybook rebuild` or the index has to be built again from the whole journal.
+Linux met every budget, with 24 seconds to spare on the rebuild. **Windows missed the rebuild budget by 66 seconds.** The budget is only enforced on Linux, so the benchmark job still passed, but on a 2-core Windows machine a full rebuild of a store this size takes about four minutes. macOS met every budget. A normal `relaybook sync` reads only what's new; the rebuild time matters when you run `relaybook rebuild` or the index has to be built again from the whole journal.
 
 Search p95 with different cache settings, same query set, in milliseconds. The first row is what Relaybook uses.
 
@@ -189,4 +189,5 @@ The Windows rebuild was under 180 s in that run and over it in the current one, 
 - **Node 24.15.0 and Node 26.** The benchmarks ran on Node 24.22.3. For a pull request, CI runs the test suite on Node 24 and 26 on all three systems, and on exactly 24.15.0 on Linux and Windows.
 - **Real Claude Code and Codex sessions on Linux and macOS.** Everything above uses generated data. The integrations with the real tools were checked on Windows only.
 - **Whether a handoff helps a model.** There's no benchmark that gives a model the same questions with and without Relaybook and grades the answers. The numbers above say how fast things are and how well masking works, and nothing about how useful the packets are.
+- **The installed package.** These runs timed the core code and the hook bundle from a checkout. The npm package installs a hook built by the same script from the same source, but its command line is bundled differently, and none of these numbers was measured on an installed package.
 - **Real-world stores.** The generated store has the right size and shape and none of the mess of years of use.
