@@ -34,6 +34,7 @@ import {
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { BuildOptions, Metafile } from 'esbuild';
 import { build } from 'esbuild';
 import { bundleHook, foreignInputs, inputsOf } from './bundle-hook.ts';
 import { parseOutArg, prepareOut } from './release-out.ts';
@@ -155,26 +156,15 @@ export function leakProblems(name: string, text: string, root = ROOT): string[] 
     .map((n) => `${name} contains ${JSON.stringify(n)}`);
 }
 
-/** Files `entry` loads before it runs: its static imports, and theirs. */
-export function staticClosure(dir: string, entry: string): string[] {
-  const seen = new Set<string>();
-  const walk = (name: string): void => {
-    if (seen.has(name)) return;
-    seen.add(name);
-    const text = readFileSync(path.join(dir, name), 'utf8');
-    for (const m of text.matchAll(/^(?:import|export)\b[^;]*?from\s+"\.\/([^"]+)"/gms))
-      walk(m[1] ?? '');
-    for (const m of text.matchAll(/^import\s+"\.\/([^"]+)"/gm)) walk(m[1] ?? '');
-  };
-  walk(entry);
-  return [...seen];
-}
+/** The entry `connect` runs, and the package that only `relaybook mcp` may load. */
+const CLI_ENTRY = 'packages/cli/src/bin.ts';
+const MCP_PACKAGE = 'packages/mcp/';
 
-/** Bundles the command line into `distDir` (bin.js and its chunks). */
-export async function bundleCli(distDir: string, root = ROOT): Promise<void> {
-  const result = await build({
+/** esbuild's options for the command line bundle. */
+export function cliBuildOptions(distDir: string, root: string, deps: readonly string[]) {
+  return {
     absWorkingDir: root,
-    entryPoints: ['packages/cli/src/bin.ts'],
+    entryPoints: [CLI_ENTRY],
     outdir: distDir,
     entryNames: '[name]',
     chunkNames: 'chunk-[hash]',
@@ -184,27 +174,92 @@ export async function bundleCli(distDir: string, root = ROOT): Promise<void> {
     format: 'esm',
     target: 'node24',
     conditions: ['source'],
-    external: Object.keys(runtimeDependencies(root)).flatMap((n) => [n, `${n}/*`]),
+    external: deps.flatMap((n) => [n, `${n}/*`]),
     sourcemap: false,
     minify: false,
     legalComments: 'none',
     metafile: true,
     logLevel: 'warning',
-  });
+  } satisfies BuildOptions;
+}
+
+export interface StartupGraph {
+  /** The files every command but `mcp` can load, relative to the output folder: bin.js first. */
+  startup: string[];
+  problems: string[];
+}
+
+/**
+ * Reads esbuild's own record of the bundle, not the chunks' text or names. Starting at bin.js,
+ * it follows every import, static and dynamic, except the dynamic import of the MCP package:
+ * what that reaches is loaded only by `relaybook mcp`. Any runtime dependency reached on the
+ * way is a problem, and so is a bundle that doesn't load the MCP package dynamically at all.
+ */
+export function startupGraph(
+  meta: Metafile,
+  root: string,
+  distDir: string,
+  deps: readonly string[],
+): StartupGraph {
+  const rel = (key: string): string =>
+    path.relative(distDir, path.resolve(root, key)).replaceAll('\\', '/');
+  const outputs = Object.entries(meta.outputs);
+  const entry = outputs.find(([, o]) => o.entryPoint === CLI_ENTRY);
+  if (entry === undefined) return { startup: [], problems: [`no output for ${CLI_ENTRY}`] };
+  const isDep = (p: string): boolean => deps.some((d) => p === d || p.startsWith(`${d}/`));
+  const problems: string[] = [];
+  const seen = new Set<string>();
+  const lazyMcp = new Set<string>();
+  const walk = (key: string): void => {
+    if (seen.has(key)) return;
+    seen.add(key);
+    for (const imp of meta.outputs[key]?.imports ?? []) {
+      if (imp.external === true) {
+        if (isDep(imp.path))
+          problems.push(
+            `dist/${rel(key)} loads ${imp.path} for every command; only relaybook mcp may load it`,
+          );
+        continue;
+      }
+      const target = meta.outputs[imp.path];
+      if (imp.kind === 'dynamic-import' && target?.entryPoint?.startsWith(MCP_PACKAGE) === true) {
+        lazyMcp.add(imp.path);
+        continue;
+      }
+      walk(imp.path);
+    }
+  };
+  walk(entry[0]);
+  if (lazyMcp.size === 0)
+    problems.push('bin.js does not load the MCP package with a dynamic import');
+  return { startup: [...seen].map(rel), problems };
+}
+
+/** Bundles the command line into `distDir`. Returns the files every command but mcp loads. */
+export async function bundleCli(distDir: string, root = ROOT): Promise<string[]> {
+  const deps = Object.keys(runtimeDependencies(root));
+  const result = await build(cliBuildOptions(distDir, root, deps));
   const foreign = foreignInputs(inputsOf(result.metafile));
   if (foreign.length > 0)
     throw new Error(
       `the command line bundle would include code from outside packages/: ${foreign.join(', ')}`,
     );
+  const graph = startupGraph(result.metafile, root, distDir, deps);
+  if (graph.problems.length > 0)
+    throw new Error(`the command line bundle is not right:\n${graph.problems.join('\n')}`);
+  return graph.startup;
 }
 
-/** Writes the package's files into `stageDir`, which must be new or empty. */
-export async function stage(stageDir: string, version: string, root = ROOT): Promise<void> {
+/**
+ * Writes the package's files into `stageDir`, which must be new or empty. Returns the files
+ * every command but mcp loads, relative to dist/.
+ */
+export async function stage(stageDir: string, version: string, root = ROOT): Promise<string[]> {
   if (existsSync(stageDir) && readdirSync(stageDir).length > 0)
     throw new Error(`${stageDir} is not empty; stage into a new or empty folder`);
   const dist = path.join(stageDir, 'dist');
   mkdirSync(dist, { recursive: true });
-  await bundleCli(dist, root);
+  const startup = await bundleCli(dist, root);
   await bundleHook(path.join(dist, 'hooks'), root);
   for (const f of DOCS) cpSync(path.join(root, f), path.join(stageDir, f));
   writeFileSync(
@@ -214,6 +269,7 @@ export async function stage(stageDir: string, version: string, root = ROOT): Pro
   // npm makes a bin executable when it installs one; this makes the packed modes right too.
   chmodSync(path.join(dist, 'bin.js'), 0o755);
   chmodSync(path.join(dist, 'hooks', 'hook.js'), 0o755);
+  return startup;
 }
 
 /**
@@ -272,12 +328,6 @@ export function pack(stageDir: string, dest: string, version: string, root = ROO
   for (const f of info.files)
     problems.push(...leakProblems(f.path, readFileSync(path.join(stageDir, f.path), 'utf8'), root));
   const dist = path.join(stageDir, 'dist');
-  for (const f of staticClosure(dist, 'bin.js')) {
-    const text = readFileSync(path.join(dist, f), 'utf8');
-    for (const dep of Object.keys(runtimeDependencies(root)))
-      if (text.includes(`from "${dep}`) || new RegExp(`^import "${dep}`, 'm').test(text))
-        problems.push(`dist/${f} loads ${dep} at startup; only relaybook mcp may load it`);
-  }
   if (!readFileSync(path.join(dist, 'bin.js'), 'utf8').startsWith('#!/usr/bin/env node\n'))
     problems.push('dist/bin.js does not start with #!/usr/bin/env node');
   if (problems.length > 0) throw new Error(`the package is not right:\n${problems.join('\n')}`);
@@ -291,13 +341,16 @@ export function pack(stageDir: string, dest: string, version: string, root = ROO
 }
 
 /** Builds and checks the package for the version in the repository. */
-export async function packRelease(out: string, root = ROOT): Promise<Packed> {
+export async function packRelease(
+  out: string,
+  root = ROOT,
+): Promise<Packed & { startup: string[] }> {
   const problems = versionProblems(root);
   if (problems.length > 0) throw new Error(`the version isn't in step:\n${problems.join('\n')}`);
   const version = rootVersion(root);
   const stageDir = prepareOut(out, { root });
-  await stage(stageDir, version, root);
-  return pack(stageDir, path.dirname(stageDir), version, root);
+  const startup = await stage(stageDir, version, root);
+  return { ...pack(stageDir, path.dirname(stageDir), version, root), startup };
 }
 
 async function main(): Promise<void> {

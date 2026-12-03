@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { build } from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { Packed, PackedFile } from './pack-release.ts';
+import type { Packed, PackedFile, StartupGraph } from './pack-release.ts';
 import {
   contentProblems,
   leakProblems,
@@ -12,7 +13,8 @@ import {
   releaseManifest,
   REQUIRED,
   runtimeDependencies,
-  staticClosure,
+  startupGraph,
+  cliBuildOptions,
 } from './pack-release.ts';
 import { rootVersion } from './release-version.ts';
 
@@ -108,7 +110,7 @@ describe('leakProblems', () => {
 
 describe('the package', () => {
   let out = '';
-  let packed: Packed;
+  let packed: Packed & { startup: string[] };
   beforeAll(async () => {
     out = mkdtempSync(path.join(tmpdir(), 'rb-pack-'));
     packed = await packRelease(path.join(out, 'release'), REPO);
@@ -125,13 +127,15 @@ describe('the package', () => {
     expect(packed.files.length).toBeLessThan(60);
   });
 
-  it('loads the MCP SDK and zod only for relaybook mcp', () => {
+  it('loads the MCP SDK and zod only for relaybook mcp, by the bundle graph', () => {
     const dist = path.join(stageDir(), 'dist');
-    const startup = staticClosure(dist, 'bin.js')
-      .map((f) => readFileSync(path.join(dist, f), 'utf8'))
-      .join('\n');
-    expect(startup).not.toContain('@modelcontextprotocol');
-    expect(startup).not.toMatch(/from "zod/);
+    // bin.js loads the rest with a dynamic import, so the graph goes past bin.js.
+    expect(packed.startup[0]).toBe('bin.js');
+    expect(packed.startup.length).toBeGreaterThan(5);
+    const text = packed.startup.map((f) => readFileSync(path.join(dist, f), 'utf8')).join('\n');
+    expect(text).toContain('function main(');
+    expect(text).not.toContain('@modelcontextprotocol');
+    expect(text).not.toMatch(/from "zod/);
   });
 
   // Nothing is installed next to the staged package, so these also show that the commands
@@ -171,5 +175,88 @@ describe('the package', () => {
     );
     expect(r.status).toBe(0);
     expect(r.stdout).toBe('');
+  });
+});
+
+describe('startupGraph on a small bundle', () => {
+  // A bin.ts, a main.ts it loads dynamically, and an MCP package it loads dynamically, as in the
+  // real command line. Built by esbuild with the same options, in a throwaway folder.
+  const DEPS = ['zod', '@modelcontextprotocol/server'];
+  const lines = (...l: string[]): string => `${l.join('\n')}\n`;
+  let box = '';
+  beforeAll(() => {
+    box = mkdtempSync(path.join(tmpdir(), 'rb-graph-'));
+  });
+  afterAll(() => {
+    rmSync(box, { recursive: true, force: true });
+  });
+
+  async function graph(name: string, main: string, bin?: string): Promise<StartupGraph> {
+    const root = path.join(box, name);
+    const write = (rel: string, text: string): void => {
+      mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+      writeFileSync(path.join(root, rel), text);
+    };
+    write(
+      'packages/cli/src/bin.ts',
+      bin ??
+        lines(
+          "const { main } = await import('./main.ts');",
+          'await main();',
+          "if (process.argv[2] === 'mcp') await import('../../mcp/src/index.ts');",
+        ),
+    );
+    write('packages/cli/src/main.ts', main);
+    write(
+      'packages/mcp/src/index.ts',
+      lines(
+        "import * as z from 'zod';",
+        "import { McpServer } from '@modelcontextprotocol/server';",
+        'export const s = [z, McpServer];',
+      ),
+    );
+    const out = path.join(root, 'out');
+    const result = await build({ ...cliBuildOptions(out, root, DEPS), write: false });
+    return startupGraph(result.metafile, root, out, DEPS);
+  }
+
+  it('accepts a bundle that loads zod and the SDK only through the MCP package', async () => {
+    const g = await graph('good', lines('export async function main(): Promise<void> {}'));
+    expect(g.problems).toEqual([]);
+    expect(g.startup).toContain('bin.js');
+    expect(g.startup.length).toBeGreaterThan(1);
+  });
+
+  it('finds zod imported by main.ts, which bin.js reaches only by a dynamic import', async () => {
+    const g = await graph(
+      'eager-main',
+      lines(
+        "import * as z from 'zod';",
+        'export async function main(): Promise<unknown> { return z; }',
+      ),
+    );
+    expect(g.problems).toEqual([
+      expect.stringMatching(/loads zod for every command; only relaybook mcp may load it/),
+    ]);
+  });
+
+  it('finds the SDK reached through a module main.ts shares with the MCP package', async () => {
+    const g = await graph(
+      'eager-shared',
+      lines(
+        "import { s } from '../../mcp/src/index.ts';",
+        'export async function main(): Promise<unknown> { return s; }',
+      ),
+    );
+    expect(g.problems.join('\n')).toMatch(/@modelcontextprotocol\/server for every command/);
+  });
+
+  it('wants the MCP package loaded with a dynamic import', async () => {
+    const g = await graph(
+      'no-lazy',
+      lines('export async function main(): Promise<void> {}'),
+      lines("const { main } = await import('./main.ts');", 'await main();'),
+    );
+    expect(g.problems).toEqual(['bin.js does not load the MCP package with a dynamic import']);
   });
 });
