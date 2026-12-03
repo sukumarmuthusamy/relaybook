@@ -1,13 +1,15 @@
 // Installs a packed relaybook tarball the way a user does and checks that the installed
 // command works end to end.
 //
-//   node scripts/smoke-package.ts <relaybook-x.y.z.tgz> [--from <older.tgz>] [--work <dir>]
+//   node scripts/smoke-package.ts <relaybook-x.y.z.tgz> [--from <older.tgz>] [--work <dir> | --keep]
 //
-// Everything happens under one work folder (a new temporary one unless --work is given) whose
-// path has spaces in it: the npm prefix, the npm caches, the home folder, the tools' config
-// folders, Relaybook's data folder and the test projects. Nothing outside it is read or
-// written, except the synthetic tool histories copied from this repository's fixtures. The
-// third-party dependencies are fetched from the npm registry into the work folder's own cache.
+// It checks its arguments and that the tarballs exist before it creates anything. Everything
+// happens under one work folder whose path has spaces in it: a new temporary one, deleted when
+// every check passes unless --keep is given and kept after a failure, or the --work folder,
+// which must be new or empty and is never deleted. The work folder holds the npm prefix, the
+// npm caches, the home folder, the tools' config folders, Relaybook's data folder and the test
+// projects. Nothing outside it is written, and only the tarballs and this repository's
+// synthetic tool histories are read from outside it. The third-party dependencies are fetched from the npm registry into the work folder's own cache.
 //
 // With --from, the older tarball is installed and connected first, and the checks run after
 // installing the new one over it, so an upgrade keeps every connected project working.
@@ -20,16 +22,20 @@ import { spawnSync } from 'node:child_process';
 import {
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 import { npm } from './pack-release.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -494,44 +500,167 @@ function steps(tarball: string, from: string | undefined, work: string): string[
   return done;
 }
 
-function main(): void {
-  const args = process.argv.slice(2);
-  const opt = (name: string): string | undefined => {
-    const i = args.indexOf(name);
-    return i === -1 ? undefined : args[i + 1];
+const USAGE =
+  'usage: node scripts/smoke-package.ts <relaybook-x.y.z.tgz> [--from <older.tgz>] [--work <dir> | --keep]';
+
+export interface SmokeArgs {
+  tarball: string;
+  from?: string;
+  /** A folder given with --work: new or empty, and never deleted. */
+  work?: string;
+  /** Keep the temporary work folder even when every check passes. */
+  keep: boolean;
+}
+
+const sameFile = (a: string, b: string): boolean => {
+  const ka = realpathSync.native(a);
+  const kb = realpathSync.native(b);
+  return WIN || process.platform === 'darwin' ? ka.toLowerCase() === kb.toLowerCase() : ka === kb;
+};
+
+/**
+ * Reads and checks the arguments, before anything is created or written. Throws on a missing,
+ * empty, repeated, option-like or conflicting argument, and on a tarball that isn't there or
+ * isn't named relaybook-<version>.tgz.
+ */
+export function parseSmokeArgs(args: readonly string[], cwd = process.cwd()): SmokeArgs {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args: [...args],
+      options: {
+        from: { type: 'string', multiple: true },
+        work: { type: 'string', multiple: true },
+        keep: { type: 'boolean', multiple: true },
+      },
+      strict: true,
+      allowPositionals: true,
+    });
+  } catch (err) {
+    throw new Error(`${err instanceof Error ? err.message : String(err)}\n${USAGE}`, {
+      cause: err,
+    });
+  }
+  const { values, positionals } = parsed;
+  if (positionals.length !== 1)
+    throw new Error(`give exactly one tarball, not ${String(positionals.length)}\n${USAGE}`);
+  const one = (name: string, v: string[] | undefined): string | undefined => {
+    if (v === undefined) return undefined;
+    if (v.length !== 1) throw new Error(`--${name} was given more than once`);
+    const s = v[0] ?? '';
+    if (s.trim() === '') throw new Error(`--${name} needs a value, and it was empty`);
+    if (s.startsWith('-')) throw new Error(`--${name} ${s} looks like an option`);
+    if (s.includes('\0')) throw new Error(`--${name} has a NUL character`);
+    return path.resolve(cwd, s);
   };
-  const tarball = args[0];
-  if (tarball === undefined || tarball.startsWith('--')) {
-    process.stderr.write(
-      'usage: smoke-package.ts <relaybook-x.y.z.tgz> [--from <older.tgz>] [--work <dir>]\n',
-    );
+  if ((values.keep?.length ?? 0) > 1) throw new Error('--keep was given more than once');
+  const keep = values.keep !== undefined;
+  const work = one('work', values.work);
+  if (keep && work !== undefined)
+    throw new Error('--keep is for the temporary work folder; a --work folder is always kept');
+  const tarballs: [string, string][] = [['tarball', positionals[0] ?? '']];
+  const from = one('from', values.from);
+  if (from !== undefined) tarballs.push(['--from', from]);
+  for (const [what, t] of tarballs) {
+    if (t.trim() === '' || t.startsWith('-')) throw new Error(`${what} "${t}" is not a file`);
+    const file = path.resolve(cwd, t);
+    if (!/^relaybook-.+\.tgz$/.test(path.basename(file)))
+      throw new Error(`${what} ${file} is not named relaybook-<version>.tgz`);
+    let st;
+    try {
+      st = statSync(file);
+    } catch {
+      throw new Error(`${what} ${file} doesn't exist`);
+    }
+    if (!st.isFile()) throw new Error(`${what} ${file} is not a file`);
+  }
+  const tarball = path.resolve(cwd, positionals[0] ?? '');
+  if (from !== undefined && sameFile(tarball, from))
+    throw new Error('--from is the same file as the tarball; give the older version');
+  return {
+    tarball,
+    ...(from === undefined ? {} : { from }),
+    ...(work === undefined ? {} : { work }),
+    keep,
+  };
+}
+
+export interface Work {
+  dir: string;
+  /** True for the temporary folder this script made, the only one it may delete. */
+  owned: boolean;
+}
+
+/**
+ * The work folder: a new temporary one, or the --work folder, which must be new or empty
+ * (and not a link or junction), so no file of the caller's can be overwritten.
+ */
+export function prepareWork(work: string | undefined, temp = tmpdir()): Work {
+  if (work === undefined)
+    return { dir: mkdtempSync(path.join(temp, 'relaybook smoke ')), owned: true };
+  let st;
+  try {
+    st = lstatSync(work);
+  } catch {
+    mkdirSync(work, { recursive: true });
+    return { dir: work, owned: false };
+  }
+  if (st.isSymbolicLink()) throw new Error(`--work ${work} is a link or junction`);
+  if (!st.isDirectory()) throw new Error(`--work ${work} is not a folder`);
+  if (readdirSync(work).length > 0)
+    throw new Error(`--work ${work} is not empty; give a new or empty folder`);
+  return { dir: work, owned: false };
+}
+
+/**
+ * Deletes the work folder only if this script made it, every check passed and --keep wasn't
+ * given. Returns what happened, for the log.
+ */
+export function finishWork(w: Work, passed: boolean, keep: boolean): string {
+  if (!w.owned) return `kept ${w.dir} (given with --work)`;
+  if (!passed) return `kept ${w.dir} for the failure's evidence`;
+  if (keep) return `kept ${w.dir} (--keep)`;
+  try {
+    rmSync(w.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    return `removed ${w.dir}`;
+  } catch (err) {
+    return `couldn't remove ${w.dir}: ${err instanceof Error ? err.message : String(err)}`;
+  }
+}
+
+function main(): void {
+  let args: SmokeArgs;
+  try {
+    args = parseSmokeArgs(process.argv.slice(2));
+  } catch (err) {
+    process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
     process.exitCode = 2;
     return;
   }
-  const from = opt('--from');
-  const workArg = opt('--work');
-  const work =
-    workArg === undefined
-      ? mkdtempSync(path.join(tmpdir(), 'relaybook smoke '))
-      : path.resolve(workArg);
-  mkdirSync(work, { recursive: true });
+  let w: Work;
+  try {
+    w = prepareWork(args.work);
+  } catch (err) {
+    process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+    process.exitCode = 2;
+    return;
+  }
   const npmV = npm(['--version']).stdout.trim();
   process.stdout.write(
-    `relaybook package check: ${process.platform} ${process.arch}, Node ${process.versions.node}, npm ${npmV}, SQLite ${process.versions['sqlite'] ?? '?'}\nwork folder: ${work}\n`,
+    `relaybook package check: ${process.platform} ${process.arch}, Node ${process.versions.node}, npm ${npmV}, SQLite ${process.versions['sqlite'] ?? '?'}\nwork folder: ${w.dir}\n`,
   );
   if (!nodeSupported())
     process.stdout.write('note: this Node is older than 24.15.0, which Relaybook requires\n');
+  let passed = false;
   try {
-    const done = steps(
-      path.resolve(tarball),
-      from === undefined ? undefined : path.resolve(from),
-      work,
-    );
+    const done = steps(args.tarball, args.from, w.dir);
     process.stdout.write(`${String(done.length)} checks passed\n`);
+    passed = true;
   } catch (err) {
     process.stderr.write(`FAIL ${err instanceof Error ? err.message : String(err)}\n`);
     process.exitCode = 1;
   }
+  process.stdout.write(`${finishWork(w, passed, args.keep)}\n`);
 }
 
 if (import.meta.main) main();
