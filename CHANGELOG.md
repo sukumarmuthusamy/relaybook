@@ -15,8 +15,9 @@ The first version, as one npm package, `relaybook`. Nothing is published yet: bu
 - `relaybook search` finds past sessions by keyword, in this project or in all of them, with `--tool`, `--since` and `--asof` filters.
 - `relaybook file <path>` lists the past edits of a file and the commands that named it.
 - `relaybook rebuild` rebuilds the index from the journal. `relaybook status` and `relaybook doctor` say what's stored and what's wrong.
-- Secrets are masked before anything is written: 41 rules for provider keys, tokens and passwords, an entropy check and your own patterns. A prompt that starts or ends with `[off-record]` keeps its session out of the journal.
+- Secrets in session text are masked before it's stored or handed to a tool: 41 rules for provider keys, tokens and passwords, an entropy check and your own patterns. Backups of your own project and rules files, and rules text copied into `CLAUDE.md` and `AGENTS.md`, aren't masked. A prompt that starts or ends with `[off-record]` keeps its session out of the journal.
 - Tool output is never stored, only a one-line summary and the exit code.
+- On Linux and macOS the data folder is created owner-only. Opening the index and running a sync close the index, spool and `connect` files an earlier build left open. Links, files owned by another account and files with a second hard link are left alone, and `relaybook doctor` reports them.
 
 **Handoff**
 

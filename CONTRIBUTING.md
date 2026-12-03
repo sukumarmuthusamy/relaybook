@@ -47,7 +47,7 @@ The version is written in the root and workspace manifests, the lockfile and `pa
 
 Relaybook reads people's coding sessions, which contain code, paths and sometimes secrets.
 
-- Mask before anything is written to Relaybook's storage or leaves it: the journal, the index, logs, briefs, packets, the clipboard.
+- Mask session text before it's written to Relaybook's storage or leaves it: the journal, the index, logs, briefs, packets, the clipboard. The only unmasked copies are backups of the user's own files, and the docs say so.
 - Never store a tool's full output. Keep a one-line summary and the exit code.
 - A hook never fails or blocks the tool that ran it. It has a hard timeout and prints nothing on any error.
 - A tool's file format is a guess until it's checked against the tool's current documentation and a real file. Note the tool version and the date in that adapter's `VERIFIED.md`. If you can't check it, say so in the pull request.

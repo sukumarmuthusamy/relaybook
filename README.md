@@ -54,7 +54,7 @@ Uncommitted files (3): src/server.js [M], src/rate-limit.js [??], test/rate-limi
 Files edited (3): test/rate-limit.test.js, src/server.js x2, src/rate-limit.js
 ```
 
-The Redis password in the latest ask was masked before anything was written to disk. The stop reason is there because a hook recorded it; Relaybook never guesses a limit or an error from silence, and a session that was killed says `unknown`.
+The Redis password in the latest ask was masked before Relaybook wrote anything. The stop reason is there because a hook recorded it; Relaybook never guesses a limit or an error from silence, and a session that was killed says `unknown`.
 
 ## See it in action
 
@@ -87,7 +87,7 @@ No model runs inside Relaybook, and it makes no network requests of its own. [do
 <td valign="top"><img src="docs/assets/icon-rules.svg" width="40" height="40" alt=""><br><b>Rules sync</b><br>One rules file, copied into <code>CLAUDE.md</code> and <code>AGENTS.md</code> between markers. A read-only check fails on drift.</td>
 </tr>
 <tr>
-<td valign="top"><img src="docs/assets/icon-mask.svg" width="40" height="40" alt=""><br><b>Masking</b><br>41 rules and an entropy check run before anything is written. Tool output is never stored, only a one-line summary and the exit code.</td>
+<td valign="top"><img src="docs/assets/icon-mask.svg" width="40" height="40" alt=""><br><b>Masking</b><br>41 rules and an entropy check run on session text before it's stored or handed on. Tool output is never stored, only a one-line summary and the exit code.</td>
 <td valign="top"><img src="docs/assets/icon-doctor.svg" width="40" height="40" alt=""><br><b>Doctor</b><br>Checks SQLite, the index, permissions, both connections and the rules, and prints a fix line for each problem.</td>
 </tr>
 </table>
@@ -231,7 +231,7 @@ It writes only with `--write`, and refuses to overwrite a block someone edited b
 
 <p><img src="docs/assets/still-doctor.svg" width="100%" alt="Terminal output. relaybook doctor reports ok for Node 24.22.3, SQLite 3.54.1 with FTS5, permissions, the lock, reviews, the journal, cursors, the index, the spool, hooks, connect backups and both connections, and a warning that AGENTS.md was edited by hand, with the fix."></p>
 
-`relaybook status` shows what's stored, the last sync and recent errors. And this is where the password from the first session ended up: once in Claude Code's own transcript, which Relaybook only reads, and nowhere in Relaybook's data folder, which is readable by you only:
+`relaybook status` shows what's stored, the last sync and recent errors. And this is where the password from the first session ended up: once in Claude Code's own transcript, which Relaybook only reads, and nowhere in Relaybook's data folder, which on Linux and macOS is readable by you only:
 
 <p><img src="docs/assets/still-masking.svg" width="100%" alt="Terminal output. grep finds the pasted Redis password once in Claude Code's transcript and in no file under ~/.relaybook. The handoff shows it as [masked:url-password]. The data folder and journal are drwx------ and the index is -rw-------."></p>
 
@@ -252,13 +252,13 @@ Not supported in 0.1.0: Cursor, Gemini CLI, GitHub Copilot and other tools, the 
 
 ## Privacy and security
 
-Relaybook keeps what it stores on your machine. It makes no network requests of its own and sends no telemetry. The journal, the index, the review log and the logs live in one folder, `~/.relaybook` or whatever `RELAYBOOK_HOME` names. Your tools' own folders, `~/.claude` and `~/.codex`, are only read. On Linux and macOS that folder is created owner-only, `0700`, and every file in it `0600`; `relaybook doctor` checks it, and files an earlier build left readable by others are made owner-only again by the next sync. On Windows, access comes from the folder's ACL.
+Relaybook keeps what it stores on your machine. It makes no network requests of its own and sends no telemetry. The journal, the index, the review log and the logs live in one folder, `~/.relaybook` or whatever `RELAYBOOK_HOME` names. Your tools' own folders, `~/.claude` and `~/.codex`, are only read. On Linux and macOS, Relaybook creates that folder owner-only, `0700`, and its files `0600`, and `relaybook doctor` reports anything in it that another account can read. Opening the index and running a sync also close the index, spool and `connect` files an earlier build left open. They leave alone links, files owned by another account, and files with a second hard link, whose mode is shared with a file elsewhere; doctor keeps reporting those for you to fix. On Windows, access comes from the folder's ACL.
 
 **What reaches a model provider.** What Relaybook hands to a coding tool is a different matter. A packet from the session-start hook, a result from an MCP tool, a review brief, or a packet you paste from the clipboard becomes part of that tool's conversation, and Claude Code and Codex send their conversations to their model provider. From there the text is handled under that tool's and provider's terms, not by Relaybook. It's masked before it's handed over, with the gaps below. [docs/privacy.md](docs/privacy.md#what-leaves-your-machine) lists each route.
 
-**What isn't masked.** Rules sync copies `.relaybook/rules.md` into `CLAUDE.md` and `AGENTS.md` as written, and both tools read those files into their conversations, so whatever the rules file holds reaches their providers unmasked. The backups that `connect` and `rules sync --write` keep of the files they change are copies, not masked records, so they hold whatever those files held.
+**What isn't masked.** Rules sync copies `.relaybook/rules.md` into `CLAUDE.md` and `AGENTS.md` as written, and both tools read those files into their conversations, so whatever the rules file holds reaches their providers unmasked. The backups that `connect` and `rules sync --write` keep in the data folder are copies of your project files, not masked records, so they hold whatever those files held.
 
-**Masking.** Text is masked before it's written anywhere Relaybook manages. There are 41 rules for provider keys, tokens, private keys, headers and passwords in URLs and command lines, an entropy check for random-looking values next to a secret-looking name, and a way to add your own patterns. A secret becomes `[masked:github-token]`, or whichever rule matched. Tool output is never stored, only a one-line summary and the exit code. On the masking corpus, a generated set of secrets in realistic surroundings and look-alikes that must be left alone, the rules catch 399 of 399 and change 0 of 408 look-alikes. The corpus is ours, so it measures the rules against what we thought to write.
+**Masking.** Text from your sessions is masked before Relaybook writes it to the journal, the index, its logs, the review log or a brief, and before it's printed, copied or handed to a tool. Copies of your own files, above, are the exception. There are 41 rules for provider keys, tokens, private keys, headers and passwords in URLs and command lines, an entropy check for random-looking values next to a secret-looking name, and a way to add your own patterns. A secret becomes `[masked:github-token]`, or whichever rule matched. Tool output is never stored, only a one-line summary and the exit code. On the masking corpus, a generated set of secrets in realistic surroundings and look-alikes that must be left alone, the rules catch 399 of 399 and change 0 of 408 look-alikes. The corpus is ours, so it measures the rules against what we thought to write.
 
 **What masking misses.** Masking works on shapes. A password typed into a sentence has no shape and isn't masked. An unquoted value that starts with `[`, such as `password=[x]pw99`, isn't masked either, because `[` ends an unquoted value so that code like `tokens=[a, b]` isn't taken for a secret. If you paste secrets into prompts, treat the data folder as holding secrets.
 
@@ -334,7 +334,7 @@ Relaybook makes no network requests. What it hands to Claude Code or Codex, a pa
 <details>
 <summary><b>What if a hook fails?</b></summary>
 
-The hooks exit 0 and print nothing on any error, and a timer ends them after 2 seconds at most, so they can't stop your tool from starting or stopping. `relaybook status` shows recent errors and `relaybook doctor` checks the setup.
+The hooks exit 0 and print nothing on any error, and their own timer ends them within 2 seconds, so a failing hook doesn't hold up your tool. The tool's own hook timeout, which `connect` sets, is a second limit. `relaybook status` shows recent errors and `relaybook doctor` checks the setup.
 
 </details>
 

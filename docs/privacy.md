@@ -42,11 +42,13 @@ The journal keeps these events from each session: its start (working folder, mod
 
 **Tool output is never stored,** from Claude Code or from Codex. A tool call is kept as a one-line summary, at most 200 characters, such as `edit src/parser.ts` or `npm test (failed)`. A command keeps its text, at most 2,000 characters, and its exit code when the tool records one. The output a command printed, the contents of a file that was read, and what a web fetch returned are all left out. From Codex, the system prompt, the project instructions Codex injects, the environment description, context a hook added and its encrypted reasoning are left out too, so a handoff isn't read back into the next one.
 
-On Linux and macOS the folder and its files are created readable by you only (mode 700 and 600). On Windows they inherit the access list of the folder they're in. `relaybook doctor` checks both and says when another account can read the data folder.
+On Linux and macOS the folder and its files are created readable by you only (mode 700 and 600). Opening the index closes the index files, and a sync closes the `spool/` and `connect/` folders, when an earlier build left them readable by others. Neither follows a link or changes a file owned by another account, or a file with more than one hard link, because that mode is also the mode of a file somewhere else. `relaybook doctor` reports any of these that stay open. On Windows the folder and its files inherit the access list of the folder they're in, and doctor says when another account can read the data folder.
+
+Two things in the data folder are copies of your own files rather than session records, and they aren't masked: the backups `connect` keeps of the tool files it changes, in `connect/backups/`, and the backups a rules write keeps in `rules-sync/` (see [Rules sync](#rules-sync)).
 
 ## Masking
 
-Every text field, paths included, is masked before it's written anywhere Relaybook manages: the journal, the index, the log. A session whose id itself looks like a secret is dropped rather than stored. A secret is replaced by `[masked:<rule>]`, for example `[masked:github-token]`. The replacement depends only on the rule, so it gives away neither the value nor its length.
+Every text field taken from a session, paths included, is masked before it's written to the journal, the index, the logs, the review log or a brief. The backups described above are copies of your files and aren't masked. A session whose id itself looks like a secret is dropped rather than stored. A secret is replaced by `[masked:<rule>]`, for example `[masked:github-token]`. The replacement depends only on the rule, so it gives away neither the value nor its length.
 
 There are three passes:
 
