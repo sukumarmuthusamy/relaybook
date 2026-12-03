@@ -4,6 +4,7 @@
 
 import { canonicalPath, LockBusyError } from '@relaybook/core';
 import { hookEntryPath, TOOL_TIMEOUT_S } from '@relaybook/hooks';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Output } from '../commands.ts';
 import type { Context } from '../context.ts';
@@ -21,17 +22,22 @@ import {
 import type { ConnectFs } from './fs.ts';
 import { realFs } from './fs.ts';
 import { ConnectError } from './jsonfile.ts';
+import { runnerCache } from './runner-cache.ts';
 
 export const CONNECT_TOOLS = ['claude-code', 'codex'] as const;
 export const isConnectTool = (v: string): v is ConnectTool =>
   (CONNECT_TOOLS as readonly string[]).includes(v);
 
-/** Where the command line entry is: `bin.js` next to the built package, `bin.ts` from source. */
-export function cliEntryPath(): string {
-  return fileURLToPath(import.meta.url).replace(
-    /connect[\\/]command\.(js|ts)$/,
-    (_m, e: string) => `bin.${e}`,
-  );
+/**
+ * Where the command line entry is: `bin.ts` from source and `bin.js` in a built checkout (both
+ * one folder up from this file), and `dist/bin.js` in the installed package, where this code is
+ * bundled into `dist/bin.js` or a chunk beside it. `here` is this module's own path; tests pass
+ * another one.
+ */
+export function cliEntryPath(here = fileURLToPath(import.meta.url)): string {
+  const m = /[\\/]connect[\\/]command\.(js|ts)$/.exec(here);
+  if (m !== null) return path.join(here.slice(0, m.index), `bin.${m[1] ?? 'js'}`);
+  return path.join(path.dirname(here), 'bin.js');
 }
 
 export function entryPaths(): EntryPaths {
@@ -103,6 +109,23 @@ function failure(err: unknown): never {
   throw err;
 }
 
+/**
+ * Lines that warn about a relaybook run from a package runner's temporary folder, or none.
+ * With `--write` it is refused instead, before anything is read or written.
+ */
+function runnerWarning(tool: ConnectTool, paths: EntryPaths, write: boolean): string[] {
+  const temp = runnerCache([paths.cli, paths.hook]);
+  if (temp === null) return [];
+  const message = [
+    `This relaybook runs from a temporary ${temp.runner} folder:`,
+    `  ${printable(temp.path)}`,
+    'The package manager can delete that folder, and then the hooks and the MCP server stop working.',
+  ].join('\n');
+  const fix = `Install it with npm install -g relaybook, then run: relaybook connect ${tool} --write`;
+  if (write) throw new CliError('temporary-install', message, fix, EXIT.usage);
+  return ['', `Warning: ${message}`, `Fix: ${fix}`];
+}
+
 function ctxOf(ctx: Context, o: ConnectOptions): ConnectContext {
   return {
     home: ctx.home,
@@ -114,6 +137,7 @@ function ctxOf(ctx: Context, o: ConnectOptions): ConnectContext {
 
 export function runConnect(ctx: Context, tool: ConnectTool, o: ConnectOptions): Output {
   const c = ctxOf(ctx, o);
+  const warning = runnerWarning(tool, c.paths, o.write);
   const dir = projectDirOf(ctx);
   try {
     const plan = planConnect(c, tool, dir);
@@ -123,14 +147,15 @@ export function runConnect(ctx: Context, tool: ConnectTool, o: ConnectOptions): 
       project: dir,
       written: false,
       files: plan.files.map((f) => ({ file: f.file, changed: f.changed, changes: f.changes })),
+      ...(warning.length > 0 ? { warning: warning.slice(1).join('\n') } : {}),
     };
     const text = describe(plan);
     if (!plan.changed) {
-      text.push('Already connected. Nothing to do.');
+      text.push('Already connected. Nothing to do.', ...warning);
       return { json: { ...json, status: 'already' }, text };
     }
     if (!o.write) {
-      text.push('', 'Nothing was written. Add --write to make these changes.');
+      text.push('', 'Nothing was written. Add --write to make these changes.', ...warning);
       return { json: { ...json, status: 'plan' }, text };
     }
     const r: ApplyResult = applyConnect(c, tool, dir);

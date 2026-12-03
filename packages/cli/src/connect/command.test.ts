@@ -1,11 +1,21 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Io } from '../io.ts';
-import { EXIT } from '../io.ts';
+import { CliError, EXIT } from '../io.ts';
+import { createContext } from '../context.ts';
 import { main } from '../main.ts';
-import { cliEntryPath, entryPaths } from './command.ts';
+import { cliEntryPath, entryPaths, runConnect, runDisconnect } from './command.ts';
+import { runnerCache } from './runner-cache.ts';
 
 let root: string;
 let project: string;
@@ -118,5 +128,110 @@ describe('relaybook connect', () => {
     expect(readFileSync(path.join(project, '.mcp.json'), 'utf8')).toBe('{ broken');
     const j = await run(['connect', 'claude-code', '--write', '--json']);
     expect(JSON.parse(j.out)).toMatchObject({ error: { code: 'connect' } });
+  });
+});
+
+describe('cliEntryPath', () => {
+  it('is bin.ts or bin.js one folder up in a checkout', () => {
+    const src = path.join(root, 'packages', 'cli', 'src');
+    expect(cliEntryPath(path.join(src, 'connect', 'command.ts'))).toBe(path.join(src, 'bin.ts'));
+    const dist = path.join(root, 'packages', 'cli', 'dist');
+    expect(cliEntryPath(path.join(dist, 'connect', 'command.js'))).toBe(path.join(dist, 'bin.js'));
+  });
+
+  it('is dist/bin.js in the installed package, from the entry or a chunk', () => {
+    const dist = path.join(root, 'node_modules', 'relaybook', 'dist');
+    expect(cliEntryPath(path.join(dist, 'chunk-ABC.js'))).toBe(path.join(dist, 'bin.js'));
+    expect(cliEntryPath(path.join(dist, 'bin.js'))).toBe(path.join(dist, 'bin.js'));
+  });
+});
+
+describe('connect from a package runner’s temporary folder', () => {
+  const npx = (): { cli: string; hook: string; timeout: Record<string, number> } => {
+    const pkg = path.join(root, 'npm-cache', '_npx', '0123abcd', 'node_modules', 'relaybook');
+    return {
+      cli: path.join(pkg, 'dist', 'bin.js'),
+      hook: path.join(pkg, 'dist', 'hooks', 'hook.js'),
+      timeout: entryPaths().timeout,
+    };
+  };
+  const ctx = (): ReturnType<typeof createContext> =>
+    createContext({
+      out: () => undefined,
+      err: () => undefined,
+      env,
+      cwd: project,
+      tty: false,
+      now: () => Date.UTC(2026, 10, 18),
+    });
+
+  it('warns on a dry run and writes nothing', () => {
+    const r = runConnect(ctx(), 'claude-code', { write: false, paths: npx() });
+    expect(r.text.join('\n')).toContain('This relaybook runs from a temporary npx folder');
+    expect(r.text.join('\n')).toContain('npm install -g relaybook');
+    expect(r.json).toMatchObject({ status: 'plan', written: false });
+    expect((r.json as { warning?: string }).warning).toContain('npx');
+    expect(readdirSync(project)).toEqual([]);
+  });
+
+  it.each(['claude-code', 'codex'] as const)(
+    'refuses --write for %s before reading or writing anything',
+    (tool) => {
+      let caught: unknown;
+      try {
+        runConnect(ctx(), tool, { write: true, paths: npx() });
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(CliError);
+      expect((caught as CliError).exit).toBe(EXIT.usage);
+      expect((caught as CliError).code).toBe('temporary-install');
+      expect((caught as CliError).fix).toContain(`relaybook connect ${tool} --write`);
+      expect(readdirSync(project)).toEqual([]);
+      expect(existsSync(env['RELAYBOOK_HOME'] ?? '')).toBe(false);
+    },
+  );
+
+  it('still writes from an ordinary install, and a disconnect from npx still works', async () => {
+    const installed = path.join(root, 'prefix', 'lib', 'node_modules', 'relaybook', 'dist');
+    const paths = {
+      cli: path.join(installed, 'bin.js'),
+      hook: path.join(installed, 'hooks', 'hook.js'),
+      timeout: entryPaths().timeout,
+    };
+    expect(runConnect(ctx(), 'claude-code', { write: true, paths }).json).toMatchObject({
+      status: 'connected',
+    });
+    // Recovery: whatever path disconnect runs from, it finds Relaybook's entries by shape.
+    runDisconnect(ctx(), 'claude-code', { write: true, paths: npx() });
+    expect(existsSync(path.join(project, '.mcp.json'))).toBe(false);
+    expect((await run(['connect', 'claude-code'])).code).toBe(EXIT.ok);
+  });
+});
+
+describe('runnerCache', () => {
+  it.each([
+    String.raw`C:\Users\u\AppData\Local\npm-cache\_npx\9f86d081\node_modules\relaybook\dist\bin.js`,
+    '/home/u/.npm/_npx/9f86d081/node_modules/relaybook/dist/hooks/hook.js',
+    '/home/u/.cache/pnpm/dlx/abc/node_modules/relaybook/dist/bin.js',
+    '/Users/u/Library/Caches/pnpm/dlx/abc/node_modules/relaybook/dist/bin.js',
+    String.raw`C:\Users\u\AppData\Local\pnpm-cache\dlx\abc\node_modules\relaybook\dist\bin.js`,
+    '/tmp/xfs-1a2b3c/dlx-4242/node_modules/relaybook/dist/bin.js',
+    '/tmp/bunx-1000-relaybook@0.1.0/node_modules/relaybook/dist/bin.js',
+  ])('names the runner for %s', (p) => {
+    expect(runnerCache([p])).toMatchObject({ path: p });
+  });
+
+  it.each([
+    String.raw`C:\Users\u\AppData\Roaming\npm\node_modules\relaybook\dist\bin.js`,
+    '/usr/local/lib/node_modules/relaybook/dist/bin.js',
+    '/home/u/.local/share/pnpm/global/5/node_modules/relaybook/dist/bin.js',
+    '/home/u/project/node_modules/relaybook/dist/bin.js',
+    String.raw`C:\src\relaybook\packages\cli\src\bin.ts`,
+    '/home/u/dlx/node_modules/relaybook/dist/bin.js',
+    '/home/u/my_npx/relaybook/packages/cli/dist/bin.js',
+    '/tmp/runner work/prefix/lib/node_modules/relaybook/dist/bin.js',
+  ])('accepts %s', (p) => {
+    expect(runnerCache([p])).toBeNull();
   });
 });
