@@ -120,16 +120,20 @@ export function tightenMode(p: string): boolean {
 
 /**
  * POSIX: `tightenMode` on a folder of the data folder and everything in it. A link is never
- * followed, whether it points at a file or a folder. Returns how many modes it changed.
+ * followed, whether it points at a file or a folder. Only what `lstat` shows open is opened
+ * and checked again; a closed folder is still walked, since what is in it may be open.
+ * Returns how many modes it changed.
  */
 export function tightenTree(dir: string): number {
   if (!POSIX) return 0;
+  let top;
   try {
-    if (!lstatSync(dir).isDirectory()) return 0;
+    top = lstatSync(dir);
   } catch {
     return 0;
   }
-  let n = tightenMode(dir) ? 1 : 0;
+  if (!top.isDirectory()) return 0;
+  let n = loose(top) && tightenMode(dir) ? 1 : 0;
   let names: string[];
   try {
     names = readdirSync(dir);
@@ -145,10 +149,13 @@ export function tightenTree(dir: string): number {
       continue;
     }
     if (st.isDirectory()) n += tightenTree(p);
-    else if (st.isFile() && tightenMode(p)) n++;
+    else if (st.isFile() && loose(st) && tightenMode(p)) n++;
   }
   return n;
 }
+
+/** Whether a mode gives group or others any access. */
+const loose = (st: { mode: number }): boolean => (st.mode & 0o077) !== 0;
 
 /** Writes a whole file through a temp file and a rename, so readers never see half of it. */
 export function writeFileAtomic(file: string, data: string | Uint8Array): void {
