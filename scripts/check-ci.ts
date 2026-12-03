@@ -1,6 +1,7 @@
 // Backs the `all-passed` job, the only required check. Two modes:
 //   node scripts/check-ci.ts jobs     the workflow's jobs and all-passed's `needs`
-//                                     must both equal the fixed list below
+//                                     must both equal the fixed list below, and each
+//                                     job must run under the condition set for it
 //   node scripts/check-ci.ts results  reads NEEDS_JSON (toJSON(needs)) and fails
 //                                     unless every job ended in an allowed state
 import { readFileSync } from 'node:fs';
@@ -87,6 +88,67 @@ export function jobProblems(yaml: string): string[] {
   return problems;
 }
 
+/**
+ * When each job runs. `all-passed` treats a skipped conditional job as fine, so these
+ * conditions are what stop a run from skipping a check and still passing:
+ * - the code jobs run whenever code changed, on every event, and nothing else can skip them
+ * - the spikes, which test nothing in the product, run when they changed, and on a manual run
+ *   only when asked for
+ * - `changes` counts every path as changed on any event other than a pull request or a push,
+ *   so a manual run and the merge queue run every code job
+ */
+export const CODE_IF = "needs.changes.outputs.code == 'true'";
+export const SPIKE_IF =
+  "(github.event_name == 'workflow_dispatch' && inputs.include_spikes) || (github.event_name != 'workflow_dispatch' && needs.changes.outputs.spikes == 'true')";
+export const SPIKES = ['spike-sqlite', 'spike-sqlite-native', 'spike-startup'] as const;
+const EVERYTHING_ELSE = '*) everything "event $EVENT" ;;';
+
+/** Each job's `if:` line, or null when it has none. Same layout rules as `parseWorkflow`. */
+export function jobConditions(yaml: string): Map<string, string | null> {
+  const lines = yaml.replaceAll('\r\n', '\n').split('\n');
+  const start = lines.findIndex((l) => l === 'jobs:');
+  const conditions = new Map<string, string | null>();
+  let current = '';
+  for (const line of lines.slice(start + 1)) {
+    if (/^\S/.test(line)) break;
+    const job = /^ {2}([A-Za-z0-9_-]+):\s*$/.exec(line);
+    if (job?.[1] !== undefined) {
+      current = job[1];
+      conditions.set(current, null);
+      continue;
+    }
+    const cond = /^ {4}if:\s*(.*?)\s*$/.exec(line);
+    if (cond?.[1] !== undefined && current !== '') conditions.set(current, cond[1]);
+  }
+  return conditions;
+}
+
+export function conditionProblems(yaml: string): string[] {
+  const problems: string[] = [];
+  const conditions = jobConditions(yaml);
+  const want = (job: string, cond: string | null): void => {
+    const got = conditions.get(job) ?? null;
+    if (got !== cond)
+      problems.push(`${job} runs if ${String(got)}; it must run if ${String(cond)}`);
+  };
+  for (const job of ALWAYS) want(job, null);
+  for (const job of CONDITIONAL)
+    want(job, (SPIKES as readonly string[]).includes(job) ? SPIKE_IF : CODE_IF);
+  want(GATE, 'always()');
+  // A workflow input may decide only whether the spikes run.
+  const spikeIf = `    if: ${SPIKE_IF}`;
+  yaml
+    .replaceAll('\r\n', '\n')
+    .split('\n')
+    .forEach((line, i) => {
+      if (/\binputs\./.test(line) && line !== spikeIf)
+        problems.push(`line ${String(i + 1)} reads a workflow input: ${line.trim()}`);
+    });
+  if (!yaml.includes(EVERYTHING_ELSE))
+    problems.push(`changes no longer counts every path as changed for other events`);
+  return problems;
+}
+
 export function resultProblems(needsJson: string): string[] {
   let parsed: unknown;
   try {
@@ -125,7 +187,8 @@ function main(): void {
   const mode = process.argv[2];
   let problems: string[];
   if (mode === 'jobs') {
-    problems = jobProblems(readFileSync(WORKFLOW, 'utf8'));
+    const yaml = readFileSync(WORKFLOW, 'utf8');
+    problems = [...jobProblems(yaml), ...conditionProblems(yaml)];
   } else if (mode === 'results') {
     problems = resultProblems(process.env['NEEDS_JSON'] ?? '');
   } else {

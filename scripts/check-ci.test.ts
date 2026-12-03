@@ -1,6 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { CONDITIONAL, EXPECTED, jobProblems, parseWorkflow, resultProblems } from './check-ci.ts';
+import {
+  CODE_IF,
+  conditionProblems,
+  CONDITIONAL,
+  EXPECTED,
+  jobConditions,
+  jobProblems,
+  parseWorkflow,
+  resultProblems,
+  SPIKE_IF,
+} from './check-ci.ts';
 
 const workflow = (jobs: readonly string[], needs: readonly string[]): string =>
   [
@@ -93,5 +103,86 @@ describe('resultProblems', () => {
     expect(resultProblems('')).not.toEqual([]);
     expect(resultProblems('[]')).not.toEqual([]);
     expect(resultProblems('null')).not.toEqual([]);
+  });
+});
+
+describe('conditionProblems', () => {
+  const repo = (): string =>
+    readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8').replaceAll(
+      '\r\n',
+      '\n',
+    );
+  /** The workflow with the first `from` at or after the start of `job` replaced by `to`. */
+  const inJob = (job: string, from: string, to: string): string => {
+    const yaml = repo();
+    const start = yaml.indexOf(`\n  ${job}:\n`);
+    expect(start).toBeGreaterThan(-1);
+    const at = yaml.indexOf(from, start);
+    expect(at).toBeGreaterThan(-1);
+    return yaml.slice(0, at) + to + yaml.slice(at + from.length);
+  };
+
+  it('accepts the repository workflow', () => {
+    expect(conditionProblems(repo())).toEqual([]);
+    const conditions = jobConditions(repo());
+    expect(conditions.get('test')).toBe(CODE_IF);
+    expect(conditions.get('spike-startup')).toBe(SPIKE_IF);
+    expect(conditions.get('guard')).toBeNull();
+  });
+
+  // The bypass this check exists for: a manual run that skips the tests while all-passed,
+  // the required check, still passes.
+  it('fails when a workflow input can skip the tests', () => {
+    const yaml = inJob('test', `if: ${CODE_IF}`, `if: ${CODE_IF} && !inputs.bench_only`);
+    const problems = conditionProblems(yaml);
+    expect(problems.some((p) => p.startsWith('test runs if'))).toBe(true);
+    expect(problems.some((p) => p.includes('reads a workflow input'))).toBe(true);
+  });
+
+  it.each(['lint', 'typecheck', 'coverage', 'build', 'mask-corpus', 'bench', 'hooks-timing'])(
+    'fails when %s gets another condition',
+    (job) => {
+      const other = "github.event_name != 'workflow_dispatch'";
+      expect(conditionProblems(inJob(job, `if: ${CODE_IF}`, `if: ${other}`))).toEqual([
+        `${job} runs if ${other}; it must run if ${CODE_IF}`,
+      ]);
+    },
+  );
+
+  it('fails when an always-on job gets a condition', () => {
+    const yaml = inJob(
+      'format',
+      'runs-on:',
+      "if: github.event_name != 'workflow_dispatch'\n    runs-on:",
+    );
+    expect(conditionProblems(yaml)).toHaveLength(1);
+  });
+
+  it('fails when all-passed no longer runs always', () => {
+    expect(conditionProblems(inJob('all-passed', 'if: always()', 'if: success()'))).toEqual([
+      'all-passed runs if success(); it must run if always()',
+    ]);
+  });
+
+  it('fails when an input reaches a run step', () => {
+    const yaml = inJob('test', 'run: npm test', 'run: npm test -- ${{ inputs.include_spikes }}');
+    expect(conditionProblems(yaml)).toHaveLength(1);
+  });
+
+  it('fails when changes stops treating other events as a change to everything', () => {
+    const yaml = inJob('changes', '*) everything "event $EVENT" ;;', '*) ;;');
+    expect(conditionProblems(yaml)).toEqual([
+      'changes no longer counts every path as changed for other events',
+    ]);
+  });
+
+  it('fails when a spike job runs on every manual run again', () => {
+    const yaml = inJob(
+      'spike-startup',
+      `if: ${SPIKE_IF}`,
+      "if: github.event_name == 'workflow_dispatch'",
+    );
+    expect(conditionProblems(yaml)).toHaveLength(1);
+    expect(CONDITIONAL).toContain('spike-startup');
   });
 });

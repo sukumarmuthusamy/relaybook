@@ -13,7 +13,15 @@ on:
   pull_request:
     branches: [main]
   merge_group:
+  # A manual run measures the full-scale benchmarks and runs every check, the full test
+  # matrix included. The spike jobs are old experiments, not checks of the product, and run
+  # only when asked for.
   workflow_dispatch:
+    inputs:
+      include_spikes:
+        description: Also run the SQLite and startup spike jobs
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -125,6 +133,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run format:check
+      # The docs style checks, so a docs-only change gets them too.
+      - run: npx vitest run scripts/check-docs.test.ts scripts/docs-lib.test.ts
 
   lint:
     needs: changes
@@ -216,7 +226,8 @@ jobs:
       # The floors per package are in vitest.config.ts.
       - run: npm run test:coverage
 
-  # The built CLI, as a user would run it: no source condition, no test runner.
+  # The built CLI, as a user would run it: no source condition, no test runner. Then the
+  # relaybook package, packed and installed with npm, checked through the installed command.
   build:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -225,7 +236,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -239,6 +250,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: node packages/cli/dist/bin.js --version
+      - run: node packages/cli/dist/bin.js rules --help
       # The hook as a tool starts it: with nothing on stdin it prints nothing and exits 0.
       - name: Hook bundle starts
         shell: bash
@@ -255,6 +267,12 @@ jobs:
           out=$(printf '%s\n' "$init" | node packages/cli/dist/bin.js mcp)
           echo "$out"
           grep -q '"serverInfo":{"name":"relaybook"' <<< "$out"
+      - name: Package installs and works
+        shell: bash
+        run: |
+          set -euo pipefail
+          tarball=$(node scripts/pack-release.ts --out "$RUNNER_TEMP/release")
+          node scripts/smoke-package.ts "$tarball" --work "$RUNNER_TEMP/package check"
 
   mask-corpus:
     needs: changes
@@ -382,7 +400,7 @@ jobs:
 
   spike-sqlite:
     needs: changes
-    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.spikes == 'true'
+    if: (github.event_name == 'workflow_dispatch' && inputs.include_spikes) || (github.event_name != 'workflow_dispatch' && needs.changes.outputs.spikes == 'true')
     strategy:
       fail-fast: false
       matrix:
@@ -416,7 +434,7 @@ jobs:
 
   spike-sqlite-native:
     needs: changes
-    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.spikes == 'true'
+    if: (github.event_name == 'workflow_dispatch' && inputs.include_spikes) || (github.event_name != 'workflow_dispatch' && needs.changes.outputs.spikes == 'true')
     strategy:
       fail-fast: false
       matrix:
@@ -469,7 +487,7 @@ jobs:
 
   spike-startup:
     needs: changes
-    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.spikes == 'true'
+    if: (github.event_name == 'workflow_dispatch' && inputs.include_spikes) || (github.event_name != 'workflow_dispatch' && needs.changes.outputs.spikes == 'true')
     strategy:
       fail-fast: false
       matrix:
