@@ -69,6 +69,49 @@ export function anchors(text: string): Set<string> {
   return out;
 }
 
+export interface HtmlRef {
+  line: number;
+  tag: string;
+  attr: string;
+  value: string;
+  /** The tag's alt attribute: null when it has none. */
+  alt: string | null;
+}
+
+/**
+ * The src, srcset and href values of HTML tags in Markdown text, outside fenced code. A tag may
+ * span lines; the line is where it starts. Inline code is blanked first, so an example in
+ * backticks isn't read as a tag.
+ */
+export function htmlRefs(text: string): HtmlRef[] {
+  const lines = prose(text);
+  const joined = lines.map((l) => l.text).join('\n');
+  const starts: number[] = [];
+  let at = 0;
+  for (const l of lines) {
+    starts.push(at);
+    at += l.text.length + 1;
+  }
+  const lineAt = (offset: number): number => {
+    let i = 0;
+    while (i + 1 < starts.length && (starts[i + 1] ?? Infinity) <= offset) i++;
+    return lines[i]?.line ?? 0;
+  };
+  const out: HtmlRef[] = [];
+  for (const m of joined.matchAll(/<(img|source|a|video)\b([^>]*)>/gi)) {
+    const tag = (m[1] ?? '').toLowerCase();
+    const attrs = new Map<string, string>();
+    for (const a of (m[2] ?? '').matchAll(/([a-z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi))
+      attrs.set((a[1] ?? '').toLowerCase(), a[2] ?? a[3] ?? '');
+    const alt = attrs.get('alt') ?? null;
+    for (const attr of ['src', 'srcset', 'href']) {
+      const value = attrs.get(attr);
+      if (value !== undefined) out.push({ line: lineAt(m.index), tag, attr, value, alt });
+    }
+  }
+  return out;
+}
+
 /** Script, embedded HTML, event handlers and links that leave the image. */
 export const SVG_UNSAFE =
   /<script|<foreignObject|\bon[a-z]+\s*=|(?:xlink:)?href\s*=\s*["']?\s*(?:https?:|\/\/|javascript:|data:)/i;

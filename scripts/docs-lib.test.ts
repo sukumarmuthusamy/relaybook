@@ -3,6 +3,7 @@ import {
   ACCOUNT_ID,
   anchors,
   controlLines,
+  htmlRefs,
   prose,
   slug,
   SVG_UNSAFE,
@@ -171,5 +172,34 @@ describe('controlLines', () => {
     expect(controlLines('ok\nelaybookdist\bin.js\n')).toEqual([2]);
     expect(controlLines('\u001b[31mred\u001b[0m')).toEqual([1]);
     expect(controlLines('x\u0000y\nz\u007f')).toEqual([1, 2]);
+  });
+});
+
+describe('htmlRefs', () => {
+  it('reads src, srcset and href with the line each tag starts on', () => {
+    const md = [
+      'text',
+      '<p><img src="docs/a.svg" alt="A diagram of it"></p>',
+      '<a href="docs/b.md#x">b</a> and <source media="x" srcset="c.svg">',
+    ].join('\n');
+    expect(htmlRefs(md)).toEqual([
+      { line: 2, tag: 'img', attr: 'src', value: 'docs/a.svg', alt: 'A diagram of it' },
+      { line: 3, tag: 'a', attr: 'href', value: 'docs/b.md#x', alt: null },
+      { line: 3, tag: 'source', attr: 'srcset', value: 'c.svg', alt: null },
+    ]);
+  });
+
+  it('reads a tag that spans lines, and an empty alt as empty', () => {
+    const md = ['one', '<img', '  src="i.svg"', '  alt="">'].join('\n');
+    expect(htmlRefs(md)).toEqual([{ line: 2, tag: 'img', attr: 'src', value: 'i.svg', alt: '' }]);
+  });
+
+  it('skips tags in fenced code and in inline code', () => {
+    const md = ['```html', '<img src="no.svg">', '```', 'use `<img src="no.svg">` here'].join('\n');
+    expect(htmlRefs(md)).toEqual([]);
+  });
+
+  it('reports an img without alt as null', () => {
+    expect(htmlRefs('<img src="x.gif">')[0]?.alt).toBeNull();
   });
 });

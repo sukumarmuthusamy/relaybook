@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { checkFiles } from './check-tree.ts';
-import { ACCOUNT_ID, anchors, controlLines, prose, SVG_UNSAFE } from './docs-lib.ts';
+import { ACCOUNT_ID, anchors, controlLines, htmlRefs, prose, SVG_UNSAFE } from './docs-lib.ts';
 
 const root = path.resolve(import.meta.dirname, '..');
 const read = (rel: string): string => readFileSync(path.join(root, rel), 'utf8');
@@ -59,6 +59,31 @@ describe('links', () => {
           pathPart === ''
             ? file
             : path.posix.normalize(path.posix.join(path.posix.dirname(file), pathPart));
+        if (!existsSync(path.join(root, rel))) {
+          problems.push(`${file}:${String(line)} ${target} (no such file)`);
+          continue;
+        }
+        if (hash !== undefined && hash !== '' && rel.endsWith('.md') && !anchorsOf(rel).has(hash))
+          problems.push(`${file}:${String(line)} ${target} (no such heading)`);
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+
+  it.each(DOCS)('every relative HTML src, srcset and href in %s resolves', (file) => {
+    const problems: string[] = [];
+    for (const { line, attr, value } of htmlRefs(read(file))) {
+      // A srcset can list several candidates; each is a URL and an optional size.
+      const targets =
+        attr === 'srcset' ? value.split(',').map((c) => c.trim().split(/\s+/)[0] ?? '') : [value];
+      for (const target of targets) {
+        if (target === '' || target.startsWith('#') || /^[a-z][a-z0-9+.-]*:/i.test(target)) {
+          if (target.startsWith('#') && !anchorsOf(file).has(target.slice(1)))
+            problems.push(`${file}:${String(line)} ${target} (no such heading)`);
+          continue;
+        }
+        const [pathPart = '', hash] = target.split('#');
+        const rel = path.posix.normalize(path.posix.join(path.posix.dirname(file), pathPart));
         if (!existsSync(path.join(root, rel))) {
           problems.push(`${file}:${String(line)} ${target} (no such file)`);
           continue;
@@ -161,7 +186,11 @@ describe('privacy of the examples', () => {
     /AppData[\\/](?:Local|Roaming)[\\/]Temp/i,
   ];
 
-  it.each([...DOCS, 'docs/assets/architecture.svg'])('%s names no person or machine', (file) => {
+  const SVGS = readdirSync(path.join(root, 'docs/assets'))
+    .filter((f) => f.endsWith('.svg'))
+    .map((f) => `docs/assets/${f}`);
+
+  it.each([...DOCS, ...SVGS])('%s names no person or machine', (file) => {
     const problems: string[] = [];
     read(file)
       .split('\n')
@@ -216,5 +245,30 @@ describe('assets', () => {
           problems.push(`${file}:${String(line)} ${target} missing`);
       }
     expect(problems).toEqual([]);
+  });
+
+  it.each(DOCS)(
+    'every HTML image in %s has alt text, or an empty alt when it is decoration',
+    (file) => {
+      const problems = htmlRefs(read(file))
+        .filter((r) => r.tag === 'img')
+        .filter((r) => r.alt === null || (r.alt !== '' && r.alt.trim().length < 10))
+        .map((r) => `${file}:${String(r.line)} ${r.value}`);
+      expect(problems).toEqual([]);
+    },
+  );
+
+  it('README has no relative <source srcset>, which npm shows without rewriting it', () => {
+    // npm's site rewrites a relative img src to the repository, but not a source srcset, so a
+    // themed <picture> would break there. Theme-aware images switch inside the SVG instead.
+    const bad = htmlRefs(read('README.md')).filter(
+      (r) => r.attr === 'srcset' && !/^[a-z][a-z0-9+.-]*:/i.test(r.value),
+    );
+    expect(bad).toEqual([]);
+  });
+
+  it('keeps the media in docs/assets under 4 MB in all', () => {
+    const total = files.reduce((n, f) => n + statSync(path.join(root, ASSET_DIR, f)).size, 0);
+    expect(total).toBeLessThanOrEqual(4 * 1024 * 1024);
   });
 });
