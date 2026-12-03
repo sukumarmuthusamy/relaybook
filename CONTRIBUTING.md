@@ -19,15 +19,19 @@ npm run build
 
 Run these. CI runs the same ones.
 
-| Command                      | What it checks                                                                |
-| ---------------------------- | ----------------------------------------------------------------------------- |
-| `npm run lint`               | ESLint and a Prettier check                                                   |
-| `npm run typecheck`          | TypeScript, strict, over the packages, the scripts and the benchmarks         |
-| `npm test`                   | The whole Vitest suite                                                        |
-| `npm run test:coverage`      | The same, with line and branch floors per package                             |
-| `npm run build`              | Compiles the packages and bundles the hook                                    |
-| `node scripts/check-tree.ts` | Nothing is tracked that shouldn't be: secrets, local paths, big files         |
-| `npm run bench`              | Optional. Takes several minutes. See [docs/benchmarks.md](docs/benchmarks.md) |
+| Command                               | What it checks                                                                                     |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `npm run lint`                        | ESLint and a Prettier check                                                                        |
+| `npm run typecheck`                   | TypeScript, strict, over the packages, the scripts and the benchmarks                              |
+| `npm test`                            | The whole Vitest suite                                                                             |
+| `npm run test:coverage`               | The same, with line and branch floors per package                                                  |
+| `npm run build`                       | Compiles the packages and bundles the hook                                                         |
+| `node scripts/check-tree.ts`          | Nothing is tracked that shouldn't be: secrets, local paths, big files                              |
+| `node scripts/pack-release.ts`        | Builds the npm package from the source into `dist/release/` and checks its files                   |
+| `node scripts/smoke-package.ts <tgz>` | Installs that package in a temporary folder and runs the installed command. Needs the npm registry |
+| `npm run bench`                       | Optional. Takes several minutes. See [docs/benchmarks.md](docs/benchmarks.md)                      |
+
+The version is written in the root and workspace manifests, the lockfile and `packages/core/src/index.ts`. `node scripts/release-version.ts set <x.y.z>` changes all of them at once, and a test fails if they disagree.
 
 `npm run format` fixes formatting. Tests run against the TypeScript source, so you don't need a build first, except for tests that start the built command or hook.
 

@@ -130,7 +130,7 @@ Claude Code and Codex both need the Relaybook MCP server for steps 2 and 3. `rel
 ```toml
 [mcp_servers.relaybook]
 command = 'node'
-args = ['<path to relaybook>/packages/cli/dist/bin.js', 'mcp']
+args = ['<install>/dist/bin.js', 'mcp']
 ```
 
 Checked with `codex exec` (`codex-cli 0.169.0-alpha.11.1`, 2026-11-18): both tools ran in a trusted project without an approval prompt, with no approval or sandbox flags set. Codex's interactive sessions and desktop app weren't tested, and a user config that sets a stricter approval for MCP tools may ask. If it does, `relaybook review import` needs no MCP at all.

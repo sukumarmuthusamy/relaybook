@@ -6,7 +6,7 @@ You hit the usage limit halfway through a refactor, open Codex in the same folde
 
 It also gets a second tool to review your branch and carries the findings back to the session that will fix them, and it keeps `CLAUDE.md` and `AGENTS.md` in step from one rules file.
 
-This is the source for 0.1.0, which isn't released yet. Nothing is on npm, `relaybook --version` still prints `0.0.0`, and you build it from a checkout.
+This is the source for 0.1.0, which isn't released yet. Nothing is on npm and `relaybook --version` still prints `0.0.0`. Until the package is published, build it from a checkout and install that file; [From a checkout](#from-a-checkout) shows how.
 
 [Install](#install) · [Handoff](#handoff) · [Review loop](#review-loop) · [Rules sync](#rules-sync) · [Memory](#memory) · [Privacy](#privacy) · [Limits](#limits) · [Commands](#commands) · [Docs](#docs)
 
@@ -14,18 +14,28 @@ This is the source for 0.1.0, which isn't released yet. Nothing is on npm, `rela
 
 You need Node 24.15.0 or later and npm. Git is optional, but the handoff's file and commit lines and the review loop use it. There are no native modules.
 
-### Build it
+```bash
+npm install -g relaybook
+relaybook --version
+```
+
+That puts a `relaybook` command on your `PATH`. Install it like this rather than running it with `npx`. `connect` writes the paths of the installed files into your project's tool settings, and the folder `npx` installs into is temporary, so `connect --write` refuses to run from it, or from `pnpm dlx`, `yarn dlx` or `bunx`.
+
+### From a checkout
 
 ```bash
 git clone https://github.com/sukumarmuthusamy/relaybook.git
 cd relaybook
 npm ci
-npm run build
+node scripts/pack-release.ts
+npm install -g dist/release/relaybook-0.0.0.tgz
 ```
 
-### Run it from your project
+`scripts/pack-release.ts` builds the same package that npm installs, from the source, and prints the path of the `.tgz` file. Installed that way, `relaybook` works as above.
 
-The build doesn't put a `relaybook` command on your `PATH`. You run the built file, `packages/cli/dist/bin.js`, with Node, from inside the project you want to use it in. Save its full path while you're still in the checkout, then go to your project.
+### Run a build in place
+
+To work on Relaybook itself, `npm run build` builds the packages where they are. That doesn't put a `relaybook` command on your `PATH`: you run the built file, `packages/cli/dist/bin.js`, with Node, from inside the project you want to use it in. Save its full path while you're still in the checkout, then go to your project.
 
 In bash or zsh:
 
@@ -43,7 +53,7 @@ cd C:\code\my-project
 node "$relaybookBin" --version
 ```
 
-`~/code/my-project` and `C:\code\my-project` stand for your own project. Both print `0.0.0`. The variable lasts as long as that shell. To type `relaybook` instead of `node ...`, define a function in the same shell:
+`~/code/my-project` and `C:\code\my-project` stand for your own project. Both print the version. The variable lasts as long as that shell. To type `relaybook` instead of `node ...`, define a function in the same shell:
 
 ```bash
 relaybook() { node "$relaybook_bin" "$@"; }
@@ -53,7 +63,7 @@ relaybook() { node "$relaybook_bin" "$@"; }
 function relaybook { node "$relaybookBin" @args }
 ```
 
-To keep it, put the function in your shell profile with the full path written in place of the variable, inside the quotes, so a path with a space in it still works. From here on, `relaybook ...` in this README and in the docs is short for `node <checkout>/packages/cli/dist/bin.js ...`, and the captured runs below are written the same way.
+To keep it, put the function in your shell profile with the full path written in place of the variable, inside the quotes, so a path with a space in it still works. From a build, `relaybook ...` in this README and in the docs stands for `node <checkout>/packages/cli/dist/bin.js ...`. The captured runs below come from a build and are written the same way.
 
 ### Connect Claude Code
 
@@ -74,7 +84,11 @@ relaybook connect codex --write
 relaybook sync
 ```
 
-Both commands keep a backup of every file they change, and `relaybook disconnect <tool> --write` puts things back. The hooks and the MCP entry point at the checkout by its absolute path, so if you move the checkout, run `connect` again. The full steps, and what we did and didn't test, are in [install/claude-code.md](docs/install/claude-code.md) and [install/codex.md](docs/install/codex.md). The Codex desktop app wasn't tested.
+Both commands keep a backup of every file they change, and `relaybook disconnect <tool> --write` puts things back.
+
+The hooks and the MCP entry name the installed files by their absolute paths: `dist/bin.js` and `dist/hooks/hook.js` in the package, which stay the same when you upgrade with npm. Run `connect` again after anything that moves them. Version managers such as nvm, fnm, mise and Volta give each Node version its own global packages, so switching Node moves them, and so does moving a checkout. pnpm keeps each version of a package in its own folder, so with pnpm, run `connect` again after an upgrade too. Before `npm uninstall -g relaybook`, run `relaybook disconnect <tool> --write` in each connected project; otherwise the tools' hooks fail until you take the entries out. `relaybook doctor` reports entries whose files are gone.
+
+The full steps, and what we did and didn't test, are in [install/claude-code.md](docs/install/claude-code.md) and [install/codex.md](docs/install/codex.md). The Codex desktop app wasn't tested.
 
 ## Handoff
 
@@ -260,6 +274,7 @@ Stored text can reach a model, and some of it came from places you don't control
 
 - Only Claude Code and Codex. Their file formats were checked against `claude-code 2.1.318` and `codex-cli 0.169.0-alpha.11.1` on Windows. A newer version may change a format, and `relaybook sync` counts what it can't read instead of failing.
 - CI runs the test suite and the benchmarks on Linux, Windows and macOS. The integrations with real Claude Code and Codex sessions were checked on Windows only.
+- The package is installed and checked with npm in CI on Linux, Windows and macOS. Installing it with pnpm, yarn or bun wasn't tested.
 - The Codex desktop app wasn't tested, and Codex's hooks need a trusted project and a one-time review in its terminal UI.
 - A handoff lists what happened. It doesn't summarize, it doesn't say what to do next, and it can't list dead ends or open questions, because nothing extracts them yet.
 - A session that was killed has no stop record, and its packet says so.

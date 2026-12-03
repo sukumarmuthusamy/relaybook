@@ -2,7 +2,12 @@
 
 ## 0.1.0 (unreleased)
 
-The first version. Nothing is published yet: you run it from a checkout, as described in the [README](README.md#install).
+The first version, as one npm package, `relaybook`. Nothing is published yet: build the package from a checkout and install it, as the [README](README.md#from-a-checkout) describes.
+
+**Install**
+
+- `npm install -g relaybook` installs one package with the command line and the hook bundled. `connect` points the tools at its `dist/bin.js` and `dist/hooks/hook.js`, which keep their paths when you upgrade.
+- `relaybook connect --write` refuses to run from a package runner's temporary folder (`npx`, `pnpm dlx`, `yarn dlx`, `bunx`), which would leave the tools pointing at files that can disappear.
 
 **Memory**
 
@@ -37,5 +42,6 @@ The first version. Nothing is published yet: you run it from a checkout, as desc
 - CI runs the tests and benchmarks on Linux, Windows and macOS, but the integrations with real Claude Code and Codex sessions were checked on Windows only.
 - Rebuilding the index of a 2,000,000-event store took 246 s on a 2-core Windows runner, over the 180 s budget that's enforced on Linux (156 s there). See [docs/benchmarks.md](docs/benchmarks.md).
 - Only Claude Code and Codex. The Codex desktop app wasn't tested.
+- The package is checked with npm only. Installing it with pnpm, yarn or bun wasn't tested.
 - An unquoted value that starts with `[`, such as `password=[x]pw99`, isn't masked. See [docs/privacy.md](docs/privacy.md#what-masking-misses).
 - Search is keyword search without stemming. Dead ends and open questions aren't extracted yet, so a handoff doesn't list them.

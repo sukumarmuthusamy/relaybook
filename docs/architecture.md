@@ -30,6 +30,8 @@ A sync reads only what's new in each transcript. The journal is the record, and 
 
 There are five, under `packages/`. `core` depends on no other package. `adapters` and `mcp` depend on `core`, and `hooks` on `core` and `adapters`. `cli` depends on all four: it loads `mcp` to run `relaybook mcp`, and takes the hook command line and timeout from `hooks` when `connect` writes a tool's settings. Nothing else imports `cli`.
 
+They aren't published one by one. `scripts/pack-release.ts` builds one npm package, `relaybook`, from their source: esbuild bundles the command line into `dist/bin.js` and the hook into `dist/hooks/hook.js`, each with chunks that load on demand, and the package depends only on `@modelcontextprotocol/server` and `zod`, which only `relaybook mcp` loads. `connect` writes those two paths into a tool's settings, so they stay the same from one release to the next.
+
 ### `@relaybook/core`
 
 The library. It doesn't know any tool's file format.
@@ -59,7 +61,7 @@ The MCP server: six tools over stdio. Four only read (`relay_search`, `relay_rea
 
 ### `@relaybook/hooks`
 
-The entry a coding tool runs for a hook: `node hook.js <tool> <event>`, JSON on stdin. It's bundled into `packages/hooks/dist/bundle/` by `scripts/bundle-hook.ts` (esbuild, a dev dependency only), so a session start loads a few files instead of dozens. See [Hooks](#hooks).
+The entry a coding tool runs for a hook: `node hook.js <tool> <event>`, JSON on stdin. `scripts/bundle-hook.ts` (esbuild, a dev dependency only) bundles it into `dist/hooks/` in the npm package and into `packages/hooks/dist/bundle/` in a built checkout, so a session start loads a few files instead of dozens. See [Hooks](#hooks).
 
 ### `@relaybook/cli`
 

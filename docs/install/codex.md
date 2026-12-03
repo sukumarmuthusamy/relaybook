@@ -2,7 +2,7 @@
 
 This covers Codex reading and writing a Relaybook handoff: the MCP tool `relay_handoff`, the clipboard route, and the hooks. It was checked with `codex exec` and the terminal UI from `codex-cli 0.169.0-alpha.11.1` (the version bundled with the Windows app 26.1111.2228.0) on Windows 11. **The Codex desktop app was not tested.** Linux and macOS are covered by the test suite only.
 
-You need Node 24.15 or later and a built checkout. See the first section of [install/claude-code.md](claude-code.md).
+You need Node 24.15 or later and the `relaybook` command. The first section of [install/claude-code.md](claude-code.md) covers installing it, and why `connect` mustn't run through `npx`.
 
 ## What works, and what we checked
 
@@ -27,12 +27,12 @@ What we saw after the review: `SessionStart`, `Stop` and `SessionEnd` each ran f
 ## Connect a project
 
 ```bash
-node /path/to/relaybook/packages/cli/dist/bin.js connect codex --write
+relaybook connect codex --write
 ```
 
 `connect codex` ends with the same reminder in its output: the hooks were checked with the Codex CLI and not with the desktop app, and you run `/hooks` in Codex again after `connect` or `disconnect` changes the hooks file.
 
-That writes `.codex/hooks.json` with `SessionStart`, `Stop` and `SessionEnd` hooks, each running `node "<checkout>/packages/hooks/dist/bundle/hook.js" codex <event>` with a `timeout` of 5, 3 and 2 seconds. It has the same safety rules as the Claude Code install: it prints first, keeps other keys, backs up, undoes with `disconnect codex --write`, and doesn't write outside the project.
+That writes `.codex/hooks.json` with `SessionStart`, `Stop` and `SessionEnd` hooks, each running `node "<install>/dist/hooks/hook.js" codex <event>` with a `timeout` of 5, 3 and 2 seconds. It has the same safety rules as the Claude Code install: it prints first, keeps other keys, backs up, undoes with `disconnect codex --write`, and doesn't write outside the project.
 
 On Windows a hook path that contains `"`, `%`, `!`, `$` or a backtick is refused, because we don't know which shell Codex uses to run it. Control characters are refused everywhere.
 
@@ -41,7 +41,7 @@ Relaybook doesn't write TOML. To give Codex the MCP tool, `connect` prints a tab
 ```toml
 [mcp_servers.relaybook]
 command = 'node'
-args = ['/path/to/relaybook/packages/cli/dist/bin.js', 'mcp']
+args = ['<install>/dist/bin.js', 'mcp']
 ```
 
 In a trusted project, Codex starts that server and offers `relay_handoff` and the search tools. This one doesn't need a hook review.
@@ -51,7 +51,7 @@ In a trusted project, Codex starts that server and offers `relay_handoff` and th
 Either of these hands Codex the packet from the last Claude Code session in the project, with no hook involved:
 
 ```bash
-node /path/to/relaybook/packages/cli/dist/bin.js handoff --copy
+relaybook handoff --copy
 ```
 
 and paste into Codex. Or ask Codex to call `relay_handoff`. On a Codex session started inside a minute or two of another, `relay_handoff` may return a list instead of a packet; call it again with a session id, or pass `--session` to the command.

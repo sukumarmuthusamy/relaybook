@@ -2,15 +2,7 @@
 
 Relaybook has one command, `relaybook`, with twelve subcommands. Every subcommand takes `--json` for output a script can read, and `--help`.
 
-There's no published package yet. To run it from a checkout:
-
-```bash
-npm ci
-npm run build
-node packages/cli/dist/bin.js --help
-```
-
-The examples below use `relaybook` for `node <checkout>/packages/cli/dist/bin.js`, run from the project you're working in rather than from the checkout. [Run it from your project](../README.md#run-it-from-your-project) in the README shows the bash and PowerShell forms. Most of their output comes from the test fixtures in `packages/adapters/fixtures/`, a few short synthetic sessions per tool plus one marked off the record. The `handoff`, `file` and `connect` examples come from a scratch Git repository where a Claude Code and a Codex session worked on a small calculator. Their folder names are shortened.
+Install it with `npm install -g relaybook`. There's no published package yet; [From a checkout](../README.md#from-a-checkout) in the README builds one and installs it. The examples below run `relaybook` from the project you're working in. From a build run in place, `relaybook` stands for `node <checkout>/packages/cli/dist/bin.js`; [Run a build in place](../README.md#run-a-build-in-place) shows the bash and PowerShell forms. Most of the examples' output comes from the test fixtures in `packages/adapters/fixtures/`, a few short synthetic sessions per tool plus one marked off the record. The `handoff`, `file` and `connect` examples come from a scratch Git repository where a Claude Code and a Codex session worked on a small calculator. Their folder names are shortened.
 
 ## Where data lives
 
@@ -168,6 +160,21 @@ Already connected. Nothing to do.
 
 `connect` and `disconnect` take the writer lock, keep every key that isn't theirs, and refuse a file that isn't valid JSON. See the install guides for backups and what happens when a write fails.
 
+`connect` writes the paths of the `relaybook` it runs from. When that is a package runner's temporary folder (`npx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `bunx`), the plan ends with a warning, and `--write` exits 2 before reading or writing anything:
+
+```
+$ npx relaybook connect claude-code --write
+relaybook: This relaybook runs from a temporary npx folder:
+  ...
+pm-cache_npx...
+ode_modules
+elaybookdistin.js
+The package manager can delete that folder, and then the hooks and the MCP server stop working.
+  Fix: Install it with npm install -g relaybook, then run: relaybook connect claude-code --write
+```
+
+`disconnect` works from anywhere, a temporary folder included: it finds Relaybook's entries by their shape, not their path.
+
 ## review
 
 Asks a second tool to review the branch you've been working on, and handles what it finds. The tool that did the work runs `request`. The reviewing tool reads the brief and files findings through the MCP tools (see [mcp](#mcp)), or you file them with `import`. Only `resolve` and `dismiss`, which exist only in the CLI, change what happens to a finding. [review-loop.md](review-loop.md) walks through the whole loop.
@@ -300,10 +307,10 @@ The four history tools open the index read-only, so a sync can run at the same t
 To add it to Claude Code for one project, `relaybook connect claude-code --write` does it, along with the hooks. To add only the server by hand, run this in the project folder:
 
 ```bash
-claude mcp add -s project relaybook -- node /path/to/relaybook/packages/cli/dist/bin.js mcp
+claude mcp add -s project relaybook -- node <install>/dist/bin.js mcp
 ```
 
-That writes `.mcp.json` in the folder, and Claude Code asks you to approve the server the next time it starts there. The server runs in the folder Claude Code was started in, so the default `project` scope searches that project. We checked this with Claude Code 2.1.318 on Windows.
+`<install>` is the installed package's folder; `npm root -g` prints the folder it is in. That writes `.mcp.json` in the folder, and Claude Code asks you to approve the server the next time it starts there. The server runs in the folder Claude Code was started in, so the default `project` scope searches that project. We checked this with Claude Code 2.1.318 on Windows.
 
 **Limits:** results are quoted from past sessions, and a model reads them. Relaybook puts them between boundary lines with a random token and labels them as data, which makes it harder for stored text to pass as instructions. It doesn't make it impossible. See [privacy.md](privacy.md).
 
@@ -313,7 +320,7 @@ That writes `.mcp.json` in the folder, and Claude Code asks you to approve the s
 | ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0    | Done.                                                                                                                                                                      |
 | 1    | It failed: a missing index, a bad config file, an unreadable data folder. The message says how to fix it.                                                                  |
-| 2    | The command line was wrong: an unknown command or option, or a bad value.                                                                                                  |
+| 2    | The command line was wrong: an unknown command or option, or a bad value. Also `connect --write` run from a package runner's temporary folder.                             |
 | 3    | Another Relaybook command is writing to the data folder. Wait for it to finish and run the command again.                                                                  |
 | 4    | `doctor` found a problem it marks FAIL, `rules check` found a tool file out of step, or `rules sync --write` or `rules diff --pull` refused a file. Warnings alone exit 0. |
 

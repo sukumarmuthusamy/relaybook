@@ -2,7 +2,9 @@
 
 Relaybook reads your session history and copies parts of it into a local index, so every package that runs in that process can see what it sees. We keep the list short, pin exact versions, and give each package a paragraph here explaining why it's there. Everything else, including SQLite, argument parsing, hashing and file locking, comes from Node's standard library.
 
-Dev dependencies (TypeScript, ESLint, Prettier, Vitest, fast-check) aren't covered here, apart from the bundler described at the end. They never ship in the published packages.
+Dev dependencies (TypeScript, ESLint, Prettier, Vitest, fast-check) aren't covered here, apart from the bundler described at the end. They never ship in the published package.
+
+The npm package, `relaybook`, holds this repository's own code, bundled, and depends on `@modelcontextprotocol/server` and `zod`, which bring `@modelcontextprotocol/core` with them. `scripts/pack-release.ts` builds it and fails if any other package's code would end up in the bundle, so the package ships no third-party code of its own. The workspace packages under `packages/` aren't published.
 
 ## @modelcontextprotocol/server 2.4.0
 
@@ -34,15 +36,15 @@ The MCP server package takes each tool's input schema as a zod schema, and it us
 
 ## esbuild 0.28.2 (development only)
 
-- **Used by:** `scripts/bundle-hook.ts`, run by `npm run build`.
+- **Used by:** `scripts/bundle-hook.ts`, run by `npm run build`, and `scripts/pack-release.ts`, which builds the npm package.
 - **Licence:** MIT.
 - **Install scripts:** one `postinstall` that checks the platform binary is in place. It builds nothing, and the package works with scripts turned off.
-- **Ships:** no. It's a dev dependency of the repository root and is not in any published package's dependency list.
+- **Ships:** no. It's a dev dependency of the repository root and is not in the package's dependency list.
 
-A coding tool starts the hook as a new Node process each time a session begins, and a large part of that start was Node opening many small files (core, the adapters and the hook). Bundling them cut the median session start by about 40 ms on a Windows laptop, where opening a file is slow. The build puts them into a handful of files in `packages/hooks/dist/bundle/`, and that is what `connect` points a tool at. esbuild does this in under a second (0.4 s here), ships its own platform binary (no compiler is run on install), and is a single self-contained tool. The bundle holds only this repository's own code: `node:` modules stay external and the script fails if anything from `node_modules` would be bundled. The output is plain ESM and unminified, so it can be read and reviewed next to the source.
+A coding tool starts the hook as a new Node process each time a session begins, and a large part of that start was Node opening many small files (core, the adapters and the hook). Bundling them cut the median session start by about 40 ms on a Windows laptop, where opening a file is slow. The build puts them into a handful of files, `dist/hooks/` in the package and `packages/hooks/dist/bundle/` in a built checkout, and that is what `connect` points a tool at. esbuild does this in under a second (0.4 s here), ships its own platform binary (no compiler is run on install), and is a single self-contained tool. The bundle holds only this repository's own code: `node:` modules stay external and the script fails if anything from `node_modules` would be bundled. The output is plain ESM and unminified, so it can be read and reviewed next to the source.
 
-**Limits:** it's a pre-1.0 package whose minor versions can change output, so the version is pinned and the bundle's tests (`scripts/bundle-hook.test.ts`) run on every upgrade. The bundle is built at publish time, not committed.
+**Limits:** it's a pre-1.0 package whose minor versions can change output, so the version is pinned and the bundle's tests (`scripts/bundle-hook.test.ts`) run on every upgrade. The bundles are built when the package is packed, not committed. The package bundles the command line the same way, into `dist/bin.js` and chunks that load on demand, so `relaybook mcp` is the only command that loads the MCP packages.
 
 ## Checking the list
 
-`npm ls --omit=dev --all` prints the runtime tree. Apart from this repository's own workspaces, it shows only `@modelcontextprotocol/server`, `@modelcontextprotocol/core` and `zod`. `npm audit --omit=dev` reported no known vulnerabilities on 2026-11-19.
+`npm ls --omit=dev --all` prints the runtime tree. Apart from this repository's own workspaces, it shows only `@modelcontextprotocol/server`, `@modelcontextprotocol/core` and `zod`. On 2026-12-02 `npm audit --omit=dev` reported no known vulnerabilities, and neither did `npm audit` over the development tools too.
