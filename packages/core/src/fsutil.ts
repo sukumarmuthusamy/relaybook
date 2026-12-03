@@ -91,8 +91,9 @@ export function createPrivateFile(file: string): void {
 /**
  * POSIX: takes the group and other bits off one file or folder that has them, keeping the
  * owner's. Only a real file or folder that this user owns: the path is opened without
- * following a link (O_NOFOLLOW), and anything else is left alone. Returns true if it changed
- * the mode.
+ * following a link (O_NOFOLLOW), and anything else is left alone. A file with more than one
+ * hard link is left alone too, because its mode is also the mode of a file somewhere else.
+ * Returns true if it changed the mode.
  */
 export function tightenMode(p: string): boolean {
   if (!POSIX) return false;
@@ -106,6 +107,7 @@ export function tightenMode(p: string): boolean {
     const st = fstatSync(fd);
     if (!st.isFile() && !st.isDirectory()) return false;
     if (st.uid !== process.getuid?.()) return false;
+    if (st.isFile() && st.nlink > 1) return false;
     if ((st.mode & 0o077) === 0) return false;
     fchmodSync(fd, st.mode & 0o700);
     return true;

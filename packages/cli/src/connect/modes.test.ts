@@ -7,6 +7,7 @@ import { homeAt, Logger, Masker, ProjectResolver, sync } from '@relaybook/core';
 import {
   chmodSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -71,6 +72,22 @@ function dataItems(): string[] {
 }
 const backups = (): string[] =>
   dataItems().filter((p) => p.includes(`${path.sep}backups${path.sep}`) && statSync(p).isFile());
+
+function runSync(): void {
+  const masker = new Masker();
+  sync({
+    home: ctx.home,
+    adapters: [],
+    masker,
+    log: new Logger({
+      dir: ctx.home.logs,
+      maxBytes: 100_000,
+      keep: 1,
+      mask: (t) => masker.mask(t),
+    }),
+    projects: new ProjectResolver(() => null),
+  });
+}
 
 /** A file system whose nth write fails, to force a rollback. */
 function failingWrite(nth: number): ConnectFs {
@@ -153,22 +170,25 @@ describe.runIf(POSIX)('connect on POSIX', () => {
         writeFileSync(MCP(), ORIGINAL);
         applyConnect(ctx, 'claude-code', project);
         applyConnect(ctx, 'codex', project);
-        const masker = new Masker();
-        sync({
-          home: ctx.home,
-          adapters: [],
-          masker,
-          log: new Logger({
-            dir: ctx.home.logs,
-            maxBytes: 100_000,
-            keep: 1,
-            mask: (t) => masker.mask(t),
-          }),
-          projects: new ProjectResolver(() => null),
-        });
+        runSync();
         const check = checkModes(ctx.home.root);
         expect(check.detail).toBe('Only you can read the data folder.');
         expect(check.level).toBe('ok');
+      });
+
+      it('leaves a hard link to a file outside alone, and doctor still reports it', () => {
+        applyConnect(ctx, 'claude-code', project);
+        const sentinel = path.join(root, 'notes.txt');
+        writeFileSync(sentinel, 'mine');
+        chmodSync(sentinel, 0o644);
+        linkSync(sentinel, path.join(connectDir(), 'notes.json'));
+        runSync();
+        expect(mode(sentinel)).toBe(0o644);
+        const check = checkModes(ctx.home.root);
+        expect(check.level).toBe('fail');
+        expect(check.detail).toBe(
+          `Others can read 1 item(s) in the data folder, such as ${path.join('connect', 'notes.json')}.`,
+        );
       });
     });
   }

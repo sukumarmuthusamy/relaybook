@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -67,6 +68,37 @@ describe.runIf(POSIX)('closing modes on POSIX', () => {
     // A link given as the folder itself is not walked either.
     expect(tightenTree(path.join(tree, 'dir link'))).toBe(0);
     expect(mode(dir)).toBe(0o755);
+  });
+
+  it('leaves a file with another hard link alone, and still closes its neighbours', () => {
+    // The sentinel stands for a file of the user's outside the data folder.
+    const outside = path.join(root, 'outside');
+    mkdirSync(outside);
+    const sentinel = path.join(outside, 'notes.txt');
+    writeFileSync(sentinel, 'mine');
+    chmodSync(sentinel, 0o644);
+    const tree = path.join(root, 'tree');
+    mkdirSync(tree);
+    chmodSync(tree, 0o755);
+    const hard = path.join(tree, 'record.json');
+    linkSync(sentinel, hard);
+    const own = path.join(tree, 'own.json');
+    writeFileSync(own, '{}');
+    chmodSync(own, 0o644);
+
+    expect(statSync(hard).nlink).toBe(2);
+    const closed = tightenTree(tree);
+    expect(mode(sentinel)).toBe(0o644);
+    expect(mode(hard)).toBe(0o644);
+    expect(mode(own)).toBe(0o600);
+    expect(mode(tree)).toBe(0o700);
+    expect(closed).toBe(2);
+    expect(tightenMode(hard)).toBe(false);
+
+    // Once the other link is gone, the file is the data folder's alone and is closed.
+    rmSync(sentinel);
+    expect(tightenTree(tree)).toBe(1);
+    expect(mode(hard)).toBe(0o600);
   });
 
   it('does not hang on, or change, a named pipe', () => {
