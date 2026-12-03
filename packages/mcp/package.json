@@ -1,6 +1,6 @@
 {
   "name": "@relaybook/mcp",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "The Relaybook MCP server: search past sessions from a coding tool.",
   "license": "Apache-2.0",
@@ -20,7 +20,7 @@
   ],
   "dependencies": {
     "@modelcontextprotocol/server": "2.4.0",
-    "@relaybook/core": "0.0.0",
+    "@relaybook/core": "0.1.0",
     "zod": "4.6.7"
   }
 }

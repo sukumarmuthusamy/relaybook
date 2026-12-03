@@ -6,7 +6,7 @@ You hit the usage limit halfway through a refactor, open Codex in the same folde
 
 It also gets a second tool to review your branch and carries the findings back to the session that will fix them, and it keeps `CLAUDE.md` and `AGENTS.md` in step from one rules file.
 
-This is the source for 0.1.0, which isn't released yet. Nothing is on npm and `relaybook --version` still prints `0.0.0`. Until the package is published, build it from a checkout and install that file; [From a checkout](#from-a-checkout) shows how.
+This is the source for 0.1.0, a release candidate that isn't published yet: `relaybook --version` prints `0.1.0`, but nothing is on npm. Until the package is published, build it from a checkout and install that file; [From a checkout](#from-a-checkout) shows how.
 
 [Install](#install) · [Handoff](#handoff) · [Review loop](#review-loop) · [Rules sync](#rules-sync) · [Memory](#memory) · [Privacy](#privacy) · [Limits](#limits) · [Commands](#commands) · [Docs](#docs)
 
@@ -28,7 +28,7 @@ git clone https://github.com/sukumarmuthusamy/relaybook.git
 cd relaybook
 npm ci
 node scripts/pack-release.ts
-npm install -g dist/release/relaybook-0.0.0.tgz
+npm install -g dist/release/relaybook-0.1.0.tgz
 ```
 
 `scripts/pack-release.ts` builds the same package that npm installs, from the source, and prints the path of the `.tgz` file. Installed that way, `relaybook` works as above. With `--out <folder>` it writes somewhere other than `dist/release/`. The folder must be new, empty, or one the script wrote before, and in that one it replaces only its own `package/` folder and `relaybook-*.tgz` files.

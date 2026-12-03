@@ -1,6 +1,6 @@
 {
   "name": "@relaybook/cli",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "The relaybook command.",
   "license": "Apache-2.0",
@@ -22,9 +22,9 @@
     "dist"
   ],
   "dependencies": {
-    "@relaybook/adapters": "0.0.0",
-    "@relaybook/core": "0.0.0",
-    "@relaybook/hooks": "0.0.0",
-    "@relaybook/mcp": "0.0.0"
+    "@relaybook/adapters": "0.1.0",
+    "@relaybook/core": "0.1.0",
+    "@relaybook/hooks": "0.1.0",
+    "@relaybook/mcp": "0.1.0"
   }
 }

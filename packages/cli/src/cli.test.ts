@@ -10,6 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { VERSION } from '@relaybook/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parseAcl, checkAcl, checkIndex, checkModes, checkNode } from './doctor.ts';
 import { parseAsof, parseSince, projectLabel, shortSession } from './format.ts';
@@ -179,7 +180,7 @@ describe('relaybook, in process', () => {
     expect((await run([])).code).toBe(EXIT.usage);
     expect((await run(['--help'])).out).toContain('Usage: relaybook <command>');
     expect((await run(['search', '--help'])).code).toBe(EXIT.ok);
-    expect((await run(['--version'])).out).toBe('0.0.0\n');
+    expect((await run(['--version'])).out).toBe(`${VERSION}\n`);
     const j = json(await run(['search', 'x', '--asof', 'yesterday', '--json']));
     expect(j).toMatchObject({ error: { code: 'usage' } });
   });
