@@ -23,7 +23,9 @@ npx vitest run packages/core/src/mask/corpus.test.ts
 
 ## Where the current numbers come from
 
-They're from one manual run of the CI workflow, run 46945558638, on commit `f9d1fd0`, on 2026-12-02. The benchmark and hook timing jobs of that run succeeded. The run as a whole failed, on a macOS test that a later commit fixed. Later commits change the tests, the docs, `connect`, and how the package is built, not the code these benchmarks time.
+The full-size numbers are from one manual run of the CI workflow, run 46945558638, on commit `f9d1fd0`, on 2026-12-02. The benchmark and hook timing jobs of that run succeeded. The run as a whole failed, on a macOS test that a later commit fixed.
+
+Later commits changed code these benchmarks time. On Linux and macOS, opening the index and writing the spool now set owner-only permissions on the data folder and its files, which adds a few file-system calls to `relaybook sync`, `relaybook rebuild` and the hooks. The full-size benchmark hasn't been run again since. The smaller benchmark that every pull request runs has, and its numbers are in [The latest pull-request run](#the-latest-pull-request-run).
 
 |        | Linux                                     | Windows                                                                 | macOS                                  |
 | ------ | ----------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------- |
@@ -110,6 +112,37 @@ A store of 10,000 sessions, session start only, from the same run. These are rep
 | 25 sessions in the project      | 114.2 (+74.8) | 281.7 (+196.0) | 75.5 (+38.4)  |
 | Every session in the project    | 113.8 (+74.4) | 270.0 (+184.3) | 101.5 (+64.4) |
 | 25 in the project, 500 findings | 116.4 (+77.0) | 286.9 (+201.2) | 99.0 (+61.9)  |
+
+## The latest pull-request run
+
+CI run 47089019365, on commit `37cfd67`, on 2026-12-03, is the latest pull-request run, and it includes the owner-only permissions change. It ran on GitHub's hosted runners with Node 24.22.3 and SQLite 3.54.1; the runner images may have been newer builds than the ones in the table above. The search and rebuild benchmark in a pull request uses 1,000 sessions of 200 events (200,000 events), on Linux only, and reports without gating:
+
+| Measure                       | Linux        |
+| ----------------------------- | ------------ |
+| Rebuild, 200,000 events       | 10.1 s       |
+| Rebuild, peak memory          | 328 MiB      |
+| Search p50                    | 3.0 ms       |
+| Search p95                    | 5.4 ms       |
+| Search p95, `--tool`          | 8.2 ms       |
+| Search p95, `--since 30d`     | 3.9 ms       |
+| Search p95, `--asof` 180 days | 5.8 ms       |
+| Sync of one new session       | 65 and 49 ms |
+
+Every budget was met. These numbers are for a store a tenth the size of the one above, so they can't be compared with it row by row.
+
+Hooks, 1,000 sessions, p95 in milliseconds, with the overhead over bare Node in brackets:
+
+| Hook                                        | Linux, gated | Windows, gated | macOS, reported |
+| ------------------------------------------- | ------------ | -------------- | --------------- |
+| Bare `node -e ""`                           | 29.3         | 73.3           | 36.6            |
+| Stop, spool one line                        | 33.9 (+4.6)  | 53.7 (-19.6)   | 42.0 (+5.4)     |
+| SessionEnd, spool one line                  | 33.4 (+4.1)  | 52.7 (-20.6)   | 39.9 (+3.3)     |
+| Stop, spool and start the background sync   | 87.9 (+58.6) | 289.7 (+216.4) | 41.9 (+5.3)     |
+| Session start, 25 sessions in the project   | 79.2 (+49.9) | 183.0 (+109.7) | 74.0 (+37.4)    |
+| Session start, every session in the project | 92.5 (+63.2) | 188.6 (+115.3) | 73.1 (+36.5)    |
+| Session start, 500 open review findings     | 88.9 (+59.6) | 189.6 (+116.3) | 67.9 (+31.3)    |
+
+Every gated row met its gate on the first measurement. The run after the merge to `main`, 47090679255, rebuilt the same 200,000 events in 10.0 s.
 
 ## Masking
 
