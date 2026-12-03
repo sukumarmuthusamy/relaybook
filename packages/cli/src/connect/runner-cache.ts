@@ -15,10 +15,21 @@ const RUNNER_CACHES: readonly { runner: string; pattern: RegExp }[] = [
   { runner: 'bunx', pattern: /[\\/]bunx-[^\\/]+[\\/]/ },
 ];
 
-/** The runner whose temporary folder holds one of `paths`, or null when none does. */
-export function runnerCache(paths: readonly string[]): { runner: string; path: string } | null {
+/**
+ * The runner whose temporary folder holds one of `paths`, or null when none does. On Windows
+ * and macOS, whose file systems ignore letter case by default, the folder names match in any
+ * case, so a short (8.3) name such as `BUNX-1~1` counts too.
+ */
+export function runnerCache(
+  paths: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+): { runner: string; path: string } | null {
+  const caseless = platform === 'win32' || platform === 'darwin';
   for (const p of paths)
-    for (const { runner, pattern } of RUNNER_CACHES)
-      if (pattern.test(p)) return { runner, path: p };
+    for (const { runner, pattern } of RUNNER_CACHES) {
+      const re =
+        caseless && !pattern.flags.includes('i') ? new RegExp(pattern.source, 'i') : pattern;
+      if (re.test(p)) return { runner, path: p };
+    }
   return null;
 }

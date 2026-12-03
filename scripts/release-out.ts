@@ -5,7 +5,9 @@
 // what it generates, `package/` and `relaybook-*.tgz`, and only when they are real folders and
 // files, not links. Anything else is left alone. A folder that has other files and no marker
 // is refused, and so is any path that is, or holds, a file system root, the home folder or
-// this checkout, whatever links or other spellings lead there.
+// this checkout, or is inside a .git folder, whatever links or other spellings lead there. On
+// Windows and macOS, whose file systems ignore letter case by default, names are compared
+// without it.
 
 import {
   lstatSync,
@@ -26,6 +28,33 @@ const MARKER_TEXT = 'This folder holds relaybook packages built by scripts/pack-
 /** What the script generates in its output folder, and so may delete there. */
 export const STAGE = 'package';
 const TARBALL = /^relaybook-[^/\\]+\.tgz$/;
+
+/** What the checks protect, and the platform whose name rules apply. */
+export interface Guard {
+  root: string;
+  home?: string;
+  platform?: NodeJS.Platform;
+}
+
+const caseless = (platform: NodeJS.Platform): boolean =>
+  platform === 'win32' || platform === 'darwin';
+const fold = (name: string, platform: NodeJS.Platform): string =>
+  caseless(platform) ? name.toLowerCase() : name;
+
+/** The kind of thing the script generates that `name` is: its staging folder, a tarball, or neither. */
+export function generated(
+  name: string,
+  platform: NodeJS.Platform = process.platform,
+): 'stage' | 'tarball' | null {
+  const n = fold(name, platform);
+  if (n === STAGE) return 'stage';
+  return TARBALL.test(n) ? 'tarball' : null;
+}
+
+/** True if any folder in `p` is named .git: Git's own data. */
+export function inGitData(p: string, platform: NodeJS.Platform = process.platform): boolean {
+  return p.split(/[\\/]/).some((seg) => fold(seg, platform) === '.git');
+}
 
 /** Reads `--out <dir>` or `--out=<dir>`. Throws on anything else, including a missing value. */
 export function parseOutArg(args: readonly string[]): string | undefined {
@@ -52,9 +81,6 @@ export function parseOutArg(args: readonly string[]): string | undefined {
   if (out.startsWith('-')) throw new Error(`--out ${out} looks like an option, not a folder`);
   return out;
 }
-
-const caseless = (platform: NodeJS.Platform): boolean =>
-  platform === 'win32' || platform === 'darwin';
 
 /**
  * The real path of `p`: links, junctions, short names and letter case resolved as far as the
@@ -99,17 +125,20 @@ const isLink = (p: string): boolean => {
 };
 
 /** Why `out` may not be used, or [] if it may. Reads only; changes nothing. */
-export function outProblems(out: string, guarded: { root: string; home?: string }): string[] {
+export function outProblems(out: string, guarded: Guard): string[] {
+  const platform = guarded.platform ?? process.platform;
   const abs = path.resolve(out);
   const real = canonical(abs);
   const problems: string[] = [];
   if (path.parse(real).root === real) problems.push(`${abs} is a file system root`);
+  if (inGitData(abs, platform) || inGitData(real, platform))
+    problems.push(`${abs} is inside a .git folder`);
   const keep: [string, string][] = [
     ['this checkout', guarded.root],
     ['the home folder', guarded.home ?? homedir()],
   ];
   for (const [what, p] of keep)
-    if (contains(real, canonical(p))) problems.push(`${abs} is or holds ${what} (${p})`);
+    if (contains(real, canonical(p), platform)) problems.push(`${abs} is or holds ${what} (${p})`);
   if (problems.length > 0) return problems;
 
   let st;
@@ -135,7 +164,7 @@ export function outProblems(out: string, guarded: { root: string; home?: string 
     ];
   for (const name of entries) {
     const p = path.join(abs, name);
-    if ((name === STAGE || TARBALL.test(name)) && isLink(p))
+    if (generated(name, platform) !== null && isLink(p))
       problems.push(`${p} is a link or junction; remove it yourself`);
   }
   return problems;
@@ -146,17 +175,20 @@ export function outProblems(out: string, guarded: { root: string; home?: string 
  * `package/` and `relaybook-*.tgz` in it. Returns the new, empty staging folder. Throws before
  * changing anything if `out` may not be used.
  */
-export function prepareOut(out: string, guarded: { root: string; home?: string }): string {
+export function prepareOut(out: string, guarded: Guard): string {
   const problems = outProblems(out, guarded);
   if (problems.length > 0) throw new Error(`won't use that output folder:\n${problems.join('\n')}`);
+  const platform = guarded.platform ?? process.platform;
   const abs = path.resolve(out);
   mkdirSync(abs, { recursive: true });
   writeFileSync(path.join(abs, MARKER), MARKER_TEXT);
   for (const name of readdirSync(abs)) {
+    const kind = generated(name, platform);
+    if (kind === null) continue;
     const p = path.join(abs, name);
     const st = lstatSync(p);
-    if (name === STAGE && st.isDirectory()) rmSync(p, { recursive: true });
-    else if (TARBALL.test(name) && st.isFile()) rmSync(p);
+    if (kind === 'stage' && st.isDirectory()) rmSync(p, { recursive: true });
+    else if (kind === 'tarball' && st.isFile()) rmSync(p);
   }
   const stageDir = path.join(abs, STAGE);
   mkdirSync(stageDir); // throws if anything is still there

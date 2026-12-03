@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   canonical,
   contains,
+  generated,
   MARKER,
   outProblems,
   parseOutArg,
@@ -196,6 +197,59 @@ describe('prepareOut refuses, and deletes nothing', () => {
     writeFileSync(out, SENTINEL);
     expect(() => prepareOut(out, guarded())).toThrow(/not a folder/);
     expect(survived(out)).toBe(true);
+  });
+});
+
+describe('Git data and letter case', () => {
+  it('refuses a folder inside .git, in the checkout or any other repository, even empty', () => {
+    const tags = path.join(root, '.git', 'refs', 'tags');
+    mkdirSync(tags, { recursive: true });
+    expect(() => prepareOut(tags, guarded())).toThrow(/inside a \.git folder/);
+    expect(readdirSync(tags)).toEqual([]);
+    expect(() => prepareOut(path.join(box, 'other', '.git', 'new'), guarded())).toThrow(/\.git/);
+    expect(existsSync(path.join(box, 'other'))).toBe(false);
+    expect(outProblems(path.join(REPO, '.git', 'x'), { root: REPO })).not.toEqual([]);
+  });
+
+  it('refuses .GIT where letter case is ignored, and not where it counts', () => {
+    const p = path.join(box, 'repo', '.GIT', 'x');
+    expect(outProblems(p, { ...guarded(), platform: 'win32' })).not.toEqual([]);
+    expect(outProblems(p, { ...guarded(), platform: 'darwin' })).not.toEqual([]);
+    expect(outProblems(p, { ...guarded(), platform: 'linux' })).toEqual([]);
+    expect(outProblems(path.join(box, 'my.git', 'x'), guarded())).toEqual([]);
+  });
+
+  it('names its own files in any letter case where case is ignored', () => {
+    expect(generated('package', 'linux')).toBe('stage');
+    expect(generated('PACKAGE', 'linux')).toBeNull();
+    expect(generated('PACKAGE', 'win32')).toBe('stage');
+    expect(generated('Relaybook-0.1.0.TGZ', 'darwin')).toBe('tarball');
+    expect(generated('Relaybook-0.1.0.TGZ', 'linux')).toBeNull();
+    expect(generated('relaybook-0.1.0.tgz.bak', 'win32')).toBeNull();
+  });
+
+  it('refuses an upper-case PACKAGE link in its own folder where case is ignored', () => {
+    const out = path.join(box, 'release');
+    prepareOut(out, guarded());
+    rmSync(path.join(out, STAGE), { recursive: true });
+    const elsewhere = path.join(box, 'elsewhere');
+    const a = withSentinel(elsewhere);
+    link(elsewhere, path.join(out, 'PACKAGE'));
+    const problems = outProblems(out, { ...guarded(), platform: 'win32' });
+    expect(problems.join('\n')).toMatch(/PACKAGE is a link or junction/);
+    expect(() => prepareOut(out, { ...guarded(), platform: 'win32' })).toThrow(/link/);
+    expect(survived(a)).toBe(true);
+  });
+
+  it('replaces a tarball named in another case where case is ignored, and keeps it elsewhere', () => {
+    const out = path.join(box, 'release');
+    prepareOut(out, guarded());
+    const upper = path.join(out, 'Relaybook-0.0.0.TGZ');
+    writeFileSync(upper, SENTINEL);
+    prepareOut(out, { ...guarded(), platform: 'linux' });
+    expect(survived(upper)).toBe(true);
+    prepareOut(out, { ...guarded(), platform: 'win32' });
+    expect(existsSync(upper)).toBe(false);
   });
 });
 

@@ -234,4 +234,33 @@ describe('runnerCache', () => {
   ])('accepts %s', (p) => {
     expect(runnerCache([p])).toBeNull();
   });
+
+  it.each([
+    [
+      'win32',
+      String.raw`C:\Users\U\AppData\Local\NPM-CA~1\_NPX\9F86D0~1\NODE_M~1\relaybook\dist\bin.js`,
+    ],
+    [
+      'win32',
+      String.raw`C:\Users\U\AppData\Local\Temp\BUNX-1~1\node_modules\relaybook\dist\bin.js`,
+    ],
+    [
+      'win32',
+      String.raw`C:\Users\U\AppData\Local\Temp\xfs-1\DLX-4242\node_modules\relaybook\dist\bin.js`,
+    ],
+    ['darwin', '/Users/u/.npm/_NPX/9f86d081/node_modules/relaybook/dist/bin.js'],
+  ] as const)('on %s, names the runner for %s in another letter case', (platform, p) => {
+    expect(runnerCache([p], platform)).toMatchObject({ path: p });
+  });
+
+  it.each([
+    ['linux', '/home/u/.npm/_NPX/9f86d081/node_modules/relaybook/dist/bin.js'],
+    ['linux', '/tmp/BUNX-1000-relaybook@0.1.0/node_modules/relaybook/dist/bin.js'],
+    ['win32', String.raw`C:\USERS\U\APPDATA\ROAMING\NPM\NODE_MODULES\RELAYBOOK\DIST\BIN.JS`],
+    ['win32', String.raw`C:\SRC\RELAYBOOK\PACKAGES\CLI\DIST\BIN.JS`],
+    ['darwin', '/USR/LOCAL/LIB/NODE_MODULES/RELAYBOOK/DIST/BIN.JS'],
+    ['win32', String.raw`C:\Users\U\MY_NPX\relaybook\packages\cli\dist\bin.js`],
+  ] as const)('on %s, accepts %s', (platform, p) => {
+    expect(runnerCache([p], platform)).toBeNull();
+  });
 });
