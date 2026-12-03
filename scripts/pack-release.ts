@@ -5,7 +5,9 @@
 //
 // Writes <out>/package/ (what goes in the package) and <out>/relaybook-<version>.tgz, and
 // prints the tarball's path. <out> defaults to dist/release. It reads only source files, never
-// an earlier build, and starts from an empty <out>, so nothing stale can get in.
+// an earlier build, and stages into a new, empty <out>/package/, so nothing stale can get in.
+// <out> must be new, empty, or made by this script earlier; see release-out.ts for what it
+// may delete there.
 //
 // The package:
 //   package.json, README.md, LICENSE, CHANGELOG.md
@@ -25,8 +27,8 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
@@ -34,6 +36,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { bundleHook, foreignInputs, inputsOf } from './bundle-hook.ts';
+import { parseOutArg, prepareOut } from './release-out.ts';
 import { rootVersion, versionProblems, WORKSPACES } from './release-version.ts';
 
 export const PACKAGE_NAME = 'relaybook';
@@ -195,9 +198,10 @@ export async function bundleCli(distDir: string, root = ROOT): Promise<void> {
     );
 }
 
-/** Writes the package's files into `stageDir`, which is emptied first. */
+/** Writes the package's files into `stageDir`, which must be new or empty. */
 export async function stage(stageDir: string, version: string, root = ROOT): Promise<void> {
-  rmSync(stageDir, { recursive: true, force: true });
+  if (existsSync(stageDir) && readdirSync(stageDir).length > 0)
+    throw new Error(`${stageDir} is not empty; stage into a new or empty folder`);
   const dist = path.join(stageDir, 'dist');
   mkdirSync(dist, { recursive: true });
   await bundleCli(dist, root);
@@ -291,17 +295,14 @@ export async function packRelease(out: string, root = ROOT): Promise<Packed> {
   const problems = versionProblems(root);
   if (problems.length > 0) throw new Error(`the version isn't in step:\n${problems.join('\n')}`);
   const version = rootVersion(root);
-  rmSync(out, { recursive: true, force: true });
-  const stageDir = path.join(out, 'package');
+  const stageDir = prepareOut(out, { root });
   await stage(stageDir, version, root);
-  return pack(stageDir, out, version, root);
+  return pack(stageDir, path.dirname(stageDir), version, root);
 }
 
 async function main(): Promise<void> {
-  const args = process.argv.slice(2);
-  const i = args.indexOf('--out');
-  const out = path.resolve(i === -1 ? path.join(ROOT, 'dist', 'release') : (args[i + 1] ?? ''));
-  const p = await packRelease(out);
+  const out = parseOutArg(process.argv.slice(2)) ?? path.join(ROOT, 'dist', 'release');
+  const p = await packRelease(path.resolve(out));
   process.stderr.write(
     `relaybook ${p.version}: ${String(p.files.length)} files, ${String(p.size)} bytes packed, ${String(p.unpackedSize)} unpacked\n`,
   );

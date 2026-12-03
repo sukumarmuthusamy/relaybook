@@ -31,7 +31,7 @@ node scripts/pack-release.ts
 npm install -g dist/release/relaybook-0.0.0.tgz
 ```
 
-`scripts/pack-release.ts` builds the same package that npm installs, from the source, and prints the path of the `.tgz` file. Installed that way, `relaybook` works as above.
+`scripts/pack-release.ts` builds the same package that npm installs, from the source, and prints the path of the `.tgz` file. Installed that way, `relaybook` works as above. With `--out <folder>` it writes somewhere other than `dist/release/`. The folder must be new, empty, or one the script wrote before, and in that one it replaces only its own `package/` folder and `relaybook-*.tgz` files.
 
 ### Run a build in place
 

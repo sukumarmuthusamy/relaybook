@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -147,6 +147,17 @@ describe('the package', () => {
       if (args[0] === '--version') expect(r.stdout.trim()).toBe(rootVersion(REPO));
     },
   );
+
+  it('packs again into the same folder, and keeps a file it did not make there', async () => {
+    const release = path.join(out, 'release');
+    writeFileSync(path.join(release, 'notes.txt'), 'keep me\n');
+    writeFileSync(path.join(stageDir(), 'stale.js'), 'old\n');
+    const again = await packRelease(release, REPO);
+    expect(again.tarball).toBe(packed.tarball);
+    expect(again.files.map((f) => f.path).sort()).toEqual(packed.files.map((f) => f.path).sort());
+    expect(existsSync(path.join(stageDir(), 'stale.js'))).toBe(false);
+    expect(readFileSync(path.join(release, 'notes.txt'), 'utf8')).toBe('keep me\n');
+  }, 120_000);
 
   it('runs the hook from the staged files: a stop with no input prints nothing', () => {
     const r = spawnSync(
