@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import {
   chmodSync,
   closeSync,
-  copyFileSync,
+  fchmodSync,
   fsyncSync,
   lstatSync,
   mkdirSync,
@@ -23,6 +23,46 @@ import { errorCode, retryBusy } from '@relaybook/core';
 import { ConnectError, sha256 } from './jsonfile.ts';
 
 export type Kind = 'file' | 'dir' | 'symlink' | 'missing';
+/** Whose file it is: the user's, in a project, or Relaybook's own, in its data folder. */
+export type Access = 'project' | 'private';
+
+const POSIX = process.platform !== 'win32';
+
+/**
+ * Writes `data` to a new temp file next to `file`, runs `check` with the temp file's path,
+ * then renames the temp file over `file`. A link at `file` is replaced, never followed.
+ */
+function replaceFile(
+  file: string,
+  data: Buffer,
+  access: Access,
+  check: (tmp: string) => void,
+): void {
+  const tmp = path.join(
+    path.dirname(file),
+    `.${path.basename(file)}.${randomBytes(6).toString('hex')}.tmp`,
+  );
+  try {
+    const fd = openSync(tmp, 'wx', access === 'private' ? 0o600 : 0o666);
+    try {
+      // The umask can only take bits away, so 0600 is never wider; this puts back owner bits
+      // an unusual umask took.
+      if (access === 'private' && POSIX) fchmodSync(fd, 0o600);
+      let at = 0;
+      while (at < data.length) at += writeSync(fd, data, at, data.length - at);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    check(tmp);
+    retryBusy(() => {
+      renameSync(tmp, file);
+    });
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw err;
+  }
+}
 
 export interface ConnectFs {
   /** The file's bytes, or null when it isn't there. */
@@ -33,8 +73,14 @@ export interface ConnectFs {
    * Writes through a temp file in the same folder and a rename. Just before the rename it
    * reads the target again and stops, writing nothing, if the target is no longer what
    * the caller saw (`expect` is its hash, or null for "not there").
+   *
+   * A `project` file is the user's: a new one gets the usual mode (the umask applies), and
+   * one that is replaced keeps its own. A `private` file is Relaybook's, in its data folder:
+   * the temp file is made 0600 on POSIX, so the file is never readable by others, even for a
+   * moment, and a replaced one that was open is closed.
    */
-  write(file: string, data: Buffer, expect: string | null): void;
+  write(file: string, data: Buffer, expect: string | null, access?: Access): void;
+  /** Copies a project file into the data folder: a `private` file, whatever the original's mode. */
   copy(from: string, to: string): void;
   remove(file: string): void;
   /** Removes the folder if it is empty; says nothing if it isn't or isn't there. */
@@ -63,21 +109,8 @@ export const realFs: ConnectFs = {
   mkdirp(dir) {
     mkdirSync(dir, { recursive: true });
   },
-  write(file, data, expect) {
-    const tmp = path.join(
-      path.dirname(file),
-      `.${path.basename(file)}.${randomBytes(6).toString('hex')}.tmp`,
-    );
-    try {
-      // A new file gets the usual mode (the umask applies); a file that is replaced keeps its own.
-      const fd = openSync(tmp, 'wx', 0o666);
-      try {
-        let at = 0;
-        while (at < data.length) at += writeSync(fd, data, at, data.length - at);
-        fsyncSync(fd);
-      } finally {
-        closeSync(fd);
-      }
+  write(file, data, expect, access = 'project') {
+    replaceFile(file, data, access, (tmp) => {
       const now = realFs.read(file);
       const have = now === null ? null : sha256(now);
       if (have !== expect)
@@ -85,17 +118,14 @@ export const realFs: ConnectFs = {
           `${path.basename(file)} changed while Relaybook was working on it, so it was left as it is.`,
           'Run the command again.',
         );
-      if (now !== null && process.platform !== 'win32') chmodSync(tmp, statSync(file).mode & 0o777);
-      retryBusy(() => {
-        renameSync(tmp, file);
-      });
-    } catch (err) {
-      rmSync(tmp, { force: true });
-      throw err;
-    }
+      // A project file that is replaced keeps its own mode.
+      if (access === 'project' && now !== null && POSIX)
+        chmodSync(tmp, statSync(file).mode & 0o777);
+    });
   },
   copy(from, to) {
-    copyFileSync(from, to);
+    const data = retryBusy(() => readFileSync(from));
+    replaceFile(to, data, 'private', () => undefined);
   },
   remove(file) {
     rmSync(file, { force: true });

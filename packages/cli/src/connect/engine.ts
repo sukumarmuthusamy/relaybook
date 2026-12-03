@@ -110,7 +110,7 @@ export class ConnectFailure extends ConnectError {
 
 const projectKey = (projectDir: string): string =>
   sha256(pathKey(canonicalPath(projectDir))).slice(0, 16);
-const connectDir = (home: Home): string => path.join(home.root, 'connect');
+const connectDir = (home: Home): string => home.connect;
 const manifestPath = (home: Home, key: string, tool: ConnectTool): string =>
   path.join(connectDir(home), `${key}.${tool}.json`);
 const failedPath = (home: Home, key: string, tool: ConnectTool): string =>
@@ -327,6 +327,7 @@ export function applyConnect(
         mp,
         Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8'),
         prior === null ? null : sha256(prior),
+        'private',
       );
     } catch (err) {
       const { report, unrestored } = rollback(ctx, done, dirs);

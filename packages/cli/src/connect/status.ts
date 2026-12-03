@@ -201,7 +201,7 @@ export function checkHookLog(home: Home, now: number): Check {
 
 /** A connect or disconnect that could not put a file back leaves a marker until it is fixed. */
 export function checkRestores(home: Home): Check {
-  const dir = path.join(home.root, 'connect');
+  const dir = home.connect;
   const bad: string[] = [];
   try {
     for (const name of readdirSync(dir)) {
