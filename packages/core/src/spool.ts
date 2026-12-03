@@ -23,7 +23,7 @@ import {
 import path from 'node:path';
 import type { RelayEvent, StopReason, Tool } from './events.ts';
 import { isTool, keyedEventId, STOP_REASONS, STOP_SOURCE, TOOLS } from './events.ts';
-import { errorCode, retryBusy } from './fsutil.ts';
+import { errorCode, FILE_MODE, retryBusy } from './fsutil.ts';
 import type { Home } from './home.ts';
 import { appendEvents } from './journal.ts';
 import type { Logger } from './log.ts';
@@ -265,7 +265,8 @@ function ingestTool(o: IngestOptions, tool: Tool, report: SpoolReport): void {
     });
   }
   // The retained lines go back first, so a crash after this point loses nothing.
-  if (keep.length > 0) appendFileSync(file, `${keep.join('\n')}\n`);
+  // A new spool file is the hooks' file again: 0600, as they make it.
+  if (keep.length > 0) appendFileSync(file, `${keep.join('\n')}\n`, { mode: FILE_MODE });
   const bySession = new Map<string, RelayEvent[]>();
   for (const e of events) {
     let list = bySession.get(e.session);

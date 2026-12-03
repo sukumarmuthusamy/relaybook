@@ -21,7 +21,7 @@ import {
   saveCursors,
 } from './cursors.ts';
 import type { MaskedEvent, RelayEvent } from './events.ts';
-import { errorCode } from './fsutil.ts';
+import { errorCode, tightenTree } from './fsutil.ts';
 import type { Home } from './home.ts';
 import { ensureHome } from './home.ts';
 import { appendEvents } from './journal.ts';
@@ -221,6 +221,11 @@ export function sync(o: SyncOptions): SyncReport {
   const started = performance.now();
   ensureHome(o.home);
   return withLock(o.home.lock, () => {
+    // Earlier builds left connect's records and backups, and the spool files a sync wrote,
+    // readable by others on POSIX. Close them; links are never followed. Store.open does the
+    // same for the index files.
+    const tightened = tightenTree(o.home.spool) + tightenTree(o.home.connect);
+    if (tightened > 0) o.log.info('sync.modes', { tightened });
     const { store, caughtUp } = openForWrite(o.home);
     try {
       const tombstones = new Tombstones(o.home.tombstones, store);

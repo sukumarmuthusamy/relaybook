@@ -9,10 +9,14 @@ import {
   appendFileSync,
   chmodSync,
   closeSync,
+  constants,
+  fchmodSync,
   fstatSync,
   fsyncSync,
+  lstatSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readSync,
   renameSync,
   rmSync,
@@ -67,6 +71,81 @@ export function ensureDir(dir: string): void {
 
 function secure(file: string): void {
   if (POSIX) chmodSync(file, FILE_MODE);
+}
+
+/**
+ * POSIX: creates `file`, empty and 0600, if nothing is there, so a writer that only opens it
+ * later (SQLite) finds a private file and never makes one with its own default mode. Anything
+ * already there, a link included, is left as it is; so is a failure, which the writer that
+ * opens it next reports in its own words.
+ */
+export function createPrivateFile(file: string): void {
+  if (!POSIX) return;
+  try {
+    closeSync(openSync(file, 'wx', FILE_MODE));
+  } catch {
+    // There already, or the folder is missing: either way, not this function's to report.
+  }
+}
+
+/**
+ * POSIX: takes the group and other bits off one file or folder that has them, keeping the
+ * owner's. Only a real file or folder that this user owns: the path is opened without
+ * following a link (O_NOFOLLOW), and anything else is left alone. Returns true if it changed
+ * the mode.
+ */
+export function tightenMode(p: string): boolean {
+  if (!POSIX) return false;
+  let fd: number;
+  try {
+    fd = openSync(p, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch {
+    return false; // gone, a link, or not readable by its owner: leave it
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile() && !st.isDirectory()) return false;
+    if (st.uid !== process.getuid?.()) return false;
+    if ((st.mode & 0o077) === 0) return false;
+    fchmodSync(fd, st.mode & 0o700);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * POSIX: `tightenMode` on a folder of the data folder and everything in it. A link is never
+ * followed, whether it points at a file or a folder. Returns how many modes it changed.
+ */
+export function tightenTree(dir: string): number {
+  if (!POSIX) return 0;
+  try {
+    if (!lstatSync(dir).isDirectory()) return 0;
+  } catch {
+    return 0;
+  }
+  let n = tightenMode(dir) ? 1 : 0;
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return n;
+  }
+  for (const name of names) {
+    const p = path.join(dir, name);
+    let st;
+    try {
+      st = lstatSync(p);
+    } catch {
+      continue;
+    }
+    if (st.isDirectory()) n += tightenTree(p);
+    else if (st.isFile() && tightenMode(p)) n++;
+  }
+  return n;
 }
 
 /** Writes a whole file through a temp file and a rename, so readers never see half of it. */

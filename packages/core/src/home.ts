@@ -19,6 +19,8 @@ export interface Home {
   /** The review logs, one file per project, and the lock their writers share. */
   reviews: string;
   reviewLock: string;
+  /** `connect`'s records of what it changed in each project, and its backups. */
+  connect: string;
 }
 
 export class HomeError extends Error {
@@ -44,6 +46,7 @@ export function homeAt(root: string): Home {
     spool: join('spool'),
     reviews: join('reviews'),
     reviewLock: join('reviews', '.lock'),
+    connect: join('connect'),
   };
 }
 

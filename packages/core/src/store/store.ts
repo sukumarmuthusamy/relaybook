@@ -10,7 +10,7 @@ import { closeSync, openSync, readSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { RelayEvent, Tool } from '../events.ts';
 import { isTool, parseEvent } from '../events.ts';
-import { errorCode, retryBusy } from '../fsutil.ts';
+import { createPrivateFile, errorCode, retryBusy, tightenMode } from '../fsutil.ts';
 import { listJournal, sessionFileName } from '../journal.ts';
 import { pathKey } from '../paths.ts';
 import type { Db, Row, SqlValue } from './driver.ts';
@@ -212,6 +212,13 @@ export class Store {
           'Run `relaybook sync` to create it.',
         );
       }
+    }
+    if (!readOnly && file !== ':memory:') {
+      // SQLite makes a new database file with its default mode (0644 under the usual umask)
+      // and gives its WAL and shared-memory files the database file's mode. So the file is
+      // made 0600 before SQLite opens it, and files an earlier build left open are closed.
+      createPrivateFile(file);
+      for (const suffix of ['', '-wal', '-shm', '-journal']) tightenMode(`${file}${suffix}`);
     }
     const db = openDb(file, { readOnly });
     try {
