@@ -185,6 +185,26 @@ describe('relaybook, in process', () => {
     expect(j).toMatchObject({ error: { code: 'usage' } });
   });
 
+  it.each([
+    ['status', '--help'],
+    ['review', '--help'],
+    ['rules', '--help'],
+  ])('%s %s lines its descriptions up in one column', async (...args) => {
+    const r = await run(args);
+    expect(r.code).toBe(EXIT.ok);
+    const columns = new Map<number, string[]>();
+    for (const line of r.out.split('\n')) {
+      // A command or option row ("  name <arg>   Text", "      --flag   Text"), or the
+      // continuation of one's description.
+      const row = /^( {2}\S.*?| {6}-\S.*?) {2,}\S/.exec(line);
+      const cont = /^( {10,})\S/.exec(line);
+      const at = row !== null ? row[0].length - 1 : cont !== null ? (cont[1] ?? '').length : -1;
+      if (at < 0) continue;
+      columns.set(at, [...(columns.get(at) ?? []), line]);
+    }
+    expect(columns.size, JSON.stringify([...columns], null, 1)).toBe(1);
+  });
+
   it('reports a missing index and a bad config with a fix', async () => {
     const empty = { ...env, RELAYBOOK_HOME: path.join(root, 'empty') };
     const r = await run(['search', 'x'], { env: empty });

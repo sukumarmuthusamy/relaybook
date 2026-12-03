@@ -54,7 +54,7 @@ Commands:
                        request, list, show, import, resolve, dismiss. See review --help.
   rules <command>      Keep one set of project rules in step with each tool's rules file:
                        init, sync, diff, check. See rules --help.
-  status              What's stored, the last sync, and recent errors.
+  status               What's stored, the last sync, and recent errors.
   doctor               Check the setup. Prints a fix line for each problem.
   mcp                  Start the MCP server on stdin and stdout.
 
