@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { checkFiles } from './check-tree.ts';
-import { ACCOUNT_ID, anchors, prose, SVG_UNSAFE } from './docs-lib.ts';
+import { ACCOUNT_ID, anchors, controlLines, prose, SVG_UNSAFE } from './docs-lib.ts';
 
 const root = path.resolve(import.meta.dirname, '..');
 const read = (rel: string): string => readFileSync(path.join(root, rel), 'utf8');
@@ -145,6 +145,10 @@ describe('writing', () => {
       .split('\n')
       .filter((l) => /^(#{1,6}\s|\s*[-*]\s)/.test(l) && emoji.test(l));
     expect(bad).toEqual([]);
+  });
+
+  it.each(DOCS)('%s has no control characters, fenced examples included', (file) => {
+    expect(controlLines(read(file)).map((n) => `${file}:${String(n)}`)).toEqual([]);
   });
 });
 

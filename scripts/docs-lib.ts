@@ -75,3 +75,13 @@ export const SVG_UNSAFE =
 
 /** A Windows account, domain or app-container id (a SID) as it appears in tool output. */
 export const ACCOUNT_ID = /\bS-1-(?:5-21|15-3)-\d+/;
+
+/**
+ * Lines with a control character other than tab and the line ends: what a path such as
+ * `C:\b...` leaves behind when its backslashes were read as escapes. 1-based line numbers.
+ */
+export function controlLines(text: string): number[] {
+  // eslint-disable-next-line no-control-regex
+  const control = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
+  return text.split('\n').flatMap((l, i) => (control.test(l) ? [i + 1] : []));
+}

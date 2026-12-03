@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { ACCOUNT_ID, anchors, prose, slug, SVG_UNSAFE, unfencedLines } from './docs-lib.ts';
+import {
+  ACCOUNT_ID,
+  anchors,
+  controlLines,
+  prose,
+  slug,
+  SVG_UNSAFE,
+  unfencedLines,
+} from './docs-lib.ts';
 
 const texts = (lines: { text: string }[]): string[] => lines.map((l) => l.text);
 
@@ -154,4 +162,14 @@ describe('ACCOUNT_ID', () => {
       expect(ACCOUNT_ID.test(text)).toBe(false);
     },
   );
+});
+
+describe('controlLines', () => {
+  it('finds a backspace, escape or NUL, and allows tabs and both line ends', () => {
+    expect(controlLines('a\tb\r\nc\n')).toEqual([]);
+    // How a Windows path looks after "\b" in "...\relaybook\dist\bin.js" became a backspace.
+    expect(controlLines('ok\nelaybookdist\bin.js\n')).toEqual([2]);
+    expect(controlLines('\u001b[31mred\u001b[0m')).toEqual([1]);
+    expect(controlLines('x\u0000y\nz\u007f')).toEqual([1, 2]);
+  });
 });

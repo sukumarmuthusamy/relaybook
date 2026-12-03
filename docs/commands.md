@@ -165,10 +165,7 @@ Already connected. Nothing to do.
 ```
 $ npx relaybook connect claude-code --write
 relaybook: This relaybook runs from a temporary npx folder:
-  ...
-pm-cache_npx...
-ode_modules
-elaybookdistin.js
+  ...\_npx\dd54cdec7abec067\node_modules\relaybook\dist\bin.js
 The package manager can delete that folder, and then the hooks and the MCP server stop working.
   Fix: Install it with npm install -g relaybook, then run: relaybook connect claude-code --write
 ```
