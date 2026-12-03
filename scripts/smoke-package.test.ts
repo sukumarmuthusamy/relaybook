@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { finishWork, parseSmokeArgs, prepareWork } from './smoke-package.ts';
+import { finishWork, parseSmokeArgs, prepareWork, repointArgs } from './smoke-package.ts';
 
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'smoke-package.ts');
 const SENTINEL = 'sentinel: must survive\n';
@@ -152,6 +152,103 @@ describe('finishWork', () => {
     const a = victim(given);
     expect(finishWork({ dir: given, owned: false }, true, false)).toMatch(/--work/);
     expect(intact(a)).toBe(true);
+  });
+});
+
+describe('repointArgs', () => {
+  // A fake install with the two files the tools' settings name, and a sibling folder whose
+  // name starts the same way.
+  let dist = '';
+  let gone = '';
+  let bin = '';
+  let hook = '';
+  beforeEach(() => {
+    dist = path.join(box, 'npm prefix', 'node_modules', 'relaybook', 'dist');
+    gone = path.join(box, 'old install', 'dist');
+    bin = path.join(dist, 'bin.js');
+    hook = path.join(dist, 'hooks', 'hook.js');
+    mkdirSync(path.join(dist, 'hooks'), { recursive: true });
+    mkdirSync(`${dist}-old`);
+    for (const f of [bin, hook, path.join(`${dist}-old`, 'bin.js')]) writeFileSync(f, '');
+  });
+  const mcp = (
+    file: string,
+  ): { mcpServers: { relaybook: { command: string; args: string[] } } } => ({
+    mcpServers: { relaybook: { command: 'node', args: [file, 'mcp'] } },
+  });
+
+  it('points the MCP server and every hook at the same files under the removed install', () => {
+    const settings = {
+      hooks: {
+        SessionStart: [
+          {
+            hooks: [
+              { type: 'command', command: 'node', args: [hook, 'claude-code', 'SessionStart'] },
+            ],
+          },
+        ],
+        Stop: [
+          { hooks: [{ type: 'command', command: 'node', args: [hook, 'claude-code', 'Stop'] }] },
+        ],
+      },
+      env: { KEEP: bin },
+    };
+    expect(repointArgs(settings, dist, gone)).toBe(2);
+    expect(settings.hooks.SessionStart[0]?.hooks[0]?.args).toEqual([
+      path.join(gone, 'hooks', 'hook.js'),
+      'claude-code',
+      'SessionStart',
+    ]);
+    expect(settings.hooks.Stop[0]?.hooks[0]?.args[0]).toBe(path.join(gone, 'hooks', 'hook.js'));
+    expect(settings.env.KEEP).toBe(bin); // not a command argument
+    expect(repointArgs(settings, dist, gone)).toBe(0); // nothing left that names the install
+
+    const m = mcp(bin);
+    expect(repointArgs(m, dist, gone)).toBe(1);
+    expect(m.mcpServers.relaybook.args).toEqual([path.join(gone, 'bin.js'), 'mcp']);
+  });
+
+  it.runIf(process.platform === 'win32')(
+    'finds a file whose path has the drive letter in the other case',
+    () => {
+      // connect writes the path as the process saw it, `c:\...` when the work folder was
+      // given that way, while the file system's real path has `C:\...`.
+      const lower = `${bin.charAt(0).toLowerCase()}${bin.slice(1)}`;
+      const upper = `${bin.charAt(0).toUpperCase()}${bin.slice(1)}`;
+      for (const spelled of [lower, upper]) {
+        const m = mcp(spelled);
+        expect(repointArgs(m, dist, gone)).toBe(1);
+        expect(m.mcpServers.relaybook.args[0]).toBe(path.join(gone, 'bin.js'));
+      }
+      // The same with the drive letter of `dist` itself in the other case.
+      const m = mcp(upper);
+      expect(repointArgs(m, `${dist.charAt(0).toLowerCase()}${dist.slice(1)}`, gone)).toBe(1);
+    },
+  );
+
+  it('finds a file reached through a link or junction to the install', () => {
+    const alias = path.join(box, 'alias');
+    symlinkSync(path.dirname(dist), alias, process.platform === 'win32' ? 'junction' : 'dir');
+    const m = mcp(path.join(alias, 'dist', 'bin.js'));
+    expect(repointArgs(m, dist, gone)).toBe(1);
+    expect(m.mcpServers.relaybook.args[0]).toBe(path.join(gone, 'bin.js'));
+  });
+
+  it('leaves alone what is not a file of the install', () => {
+    const outside = [
+      path.join(`${dist}-old`, 'bin.js'), // a sibling folder named alike
+      path.join(dist, 'missing.js'), // not there
+      path.join('relaybook', 'dist', 'bin.js'), // relative
+      dist, // the folder itself, not a file in it
+    ];
+    for (const file of outside) {
+      const m = mcp(file);
+      expect(repointArgs(m, dist, gone)).toBe(0);
+      expect(m.mcpServers.relaybook.args[0]).toBe(file);
+    }
+    const noCommand = { args: [bin] };
+    expect(repointArgs(noCommand, dist, gone)).toBe(0);
+    expect(repointArgs(mcp(bin), path.join(box, 'no such dist'), gone)).toBe(0);
   });
 });
 

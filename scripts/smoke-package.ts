@@ -186,6 +186,51 @@ function newProject(l: Layout, name: string): string {
 const same = (a: string, b: string): boolean =>
   existsSync(a) && existsSync(b) && realpathSync.native(a) === realpathSync.native(b);
 
+/** The file system's own spelling of `p`, or null if it isn't there. */
+const realOrNull = (p: string): string | null => {
+  try {
+    return realpathSync.native(p);
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * In a tool's parsed config, points every absolute command argument that names a file in the
+ * folder `dist` at the same file under `gone` instead, as if that install had been removed.
+ * Paths are compared as the file system resolves them, so another spelling of the same file
+ * (a drive letter in the other case, a link) still counts, and a file merely named alike
+ * doesn't. Returns how many arguments it changed.
+ */
+export function repointArgs(config: unknown, dist: string, gone: string): number {
+  const root = realOrNull(dist);
+  if (root === null) return 0;
+  let n = 0;
+  const walk = (v: unknown): void => {
+    if (Array.isArray(v)) {
+      for (const x of v) walk(x);
+      return;
+    }
+    if (typeof v !== 'object' || v === null) return;
+    const o = v as Json;
+    const args = o['args'];
+    if (typeof o['command'] === 'string' && Array.isArray(args))
+      args.forEach((a: unknown, i) => {
+        if (typeof a !== 'string' || !path.isAbsolute(a)) return;
+        const real = realOrNull(a);
+        if (real === null) return;
+        const rel = path.relative(root, real);
+        if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel))
+          return;
+        args[i] = path.join(gone, rel);
+        n++;
+      });
+    for (const x of Object.values(o)) walk(x);
+  };
+  walk(config);
+  return n;
+}
+
 /** Every hook command object in a tool's settings file. */
 function hookCommands(v: unknown, out: Json[] = []): Json[] {
   if (Array.isArray(v)) for (const x of v) hookCommands(x, out);
@@ -438,13 +483,20 @@ function steps(tarball: string, from: string | undefined, work: string): string[
   // A project still pointing at an install that is gone: doctor says so, connect repairs it.
   const moved = newProject(l, 'moved install project');
   connect(l, moved, 'claude-code', 'connected');
+  const dist = path.join(l.pkg, 'dist');
   const gone = path.join(l.work, 'old install', 'dist');
   for (const f of ['.mcp.json', path.join('.claude', 'settings.local.json')]) {
     const p = path.join(moved, f);
-    const text = readFileSync(p, 'utf8');
-    const dist = JSON.stringify(path.join(realpathSync.native(l.pkg), 'dist')).slice(1, -1);
-    check(text.includes(dist), `${f} does not name ${dist}`);
-    writeFileSync(p, text.replaceAll(dist, JSON.stringify(gone).slice(1, -1)));
+    const config = readJson(p);
+    // The MCP server's bin.js, or every hook's hook.js: each must be a file of this install.
+    const expected = f === '.mcp.json' ? 1 : hookCommands(config).length;
+    const n = repointArgs(config, dist, gone);
+    check(
+      n > 0 && n === expected,
+      `${f} names ${String(n)} file(s) in ${dist}, not ${String(expected)}`,
+    );
+    check(repointArgs(config, dist, gone) === 0, `${f} still names a file in ${dist}`);
+    writeFileSync(p, `${JSON.stringify(config, null, 2)}\n`);
   }
   check(doctor(l, moved).get('connect claude-code') !== 'ok', 'doctor missed the missing files');
   connect(l, moved, 'claude-code', 'connected');
