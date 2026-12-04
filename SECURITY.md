@@ -4,9 +4,9 @@ Relaybook reads your coding sessions and keeps a masked copy on your machine, so
 
 ## Reporting a vulnerability
 
-Check the repository's **Security** tab first. If it shows **Report a vulnerability**, use it. That opens a draft advisory that only you and the repository's maintainers can see, and it's the one fully private route.
+Use **Report a vulnerability** on the repository's **Security** tab. That opens a draft advisory that only you and the repository's maintainers can see, and it's the one fully private route.
 
-If you don't see that option, private reporting isn't turned on yet. Don't put the details in a public issue or pull request. Open an issue that says only that you have a security report and asks for a private way to send it. Leave out what the flaw is, which part of Relaybook it's in, and how to trigger it. The maintainer will reply there with a private route.
+If you can't use it, don't put the details in a public issue or pull request. Open an issue that says only that you have a security report and asks for a private way to send it. Leave out what the flaw is, which part of Relaybook it's in, and how to trigger it. The maintainer will reply there with a private route.
 
 That issue is public. It carries no details, but anyone can see that your GitHub account opened it, so it isn't anonymous. There's no anonymous route at the moment.
 
@@ -34,7 +34,7 @@ The code in this repository: the command line, the MCP server, the hooks, and th
 
 ## Supported versions
 
-There's no published release yet. Until there is, fixes go to the main branch. After the first release, security fixes go to the latest release.
+Security fixes go to the latest release on npm and to the main branch. 0.1.0 is the first release; older versions won't get fixes once there's a newer one.
 
 ## Not a vulnerability
 

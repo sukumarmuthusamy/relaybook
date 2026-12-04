@@ -8,7 +8,7 @@ You need Node 24.15 or later and the `relaybook` command:
 npm install -g relaybook
 ```
 
-There's no published package yet. Until there is, build it from a checkout and install that file, as [From a checkout](../../README.md#from-a-checkout) in the README shows. A build run in place works too: then `relaybook` below stands for `node /path/to/relaybook/packages/cli/dist/bin.js`, and [Run a build in place](../../README.md#run-a-build-in-place) shows the bash and PowerShell forms.
+To build the package from the source instead, follow [From a checkout](../../README.md#from-a-checkout) in the README. A build run in place works too: then `relaybook` below stands for `node /path/to/relaybook/packages/cli/dist/bin.js`, and [Run a build in place](../../README.md#run-a-build-in-place) shows the bash and PowerShell forms.
 
 `connect` writes the absolute paths of the installed command and hook into the project: `dist/bin.js` and `dist/hooks/hook.js` in the package, or `packages/cli/dist/bin.js` and `packages/hooks/dist/bundle/hook.js` in a built checkout. Those are the files Claude Code runs, so don't run `connect` through `npx`, whose folder is temporary (`connect --write` refuses to), and run `connect` again after anything that moves them: switching Node with a version manager such as nvm, fnm, mise or Volta, upgrading with pnpm, or moving a checkout.
 

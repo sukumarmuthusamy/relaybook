@@ -6,7 +6,7 @@
 <img src="docs/assets/badge-tools.svg" alt="Tools: Claude Code and Codex">
 <img src="docs/assets/badge-data.svg" alt="Data: stays on your machine">
 <img src="docs/assets/badge-telemetry.svg" alt="Telemetry: none">
-<img src="docs/assets/badge-npm.svg" alt="npm: not published yet">
+<img src="docs/assets/badge-npm.svg" alt="npm: 0.1.0">
 </p>
 
 <p align="center">
@@ -23,7 +23,7 @@ Relaybook keeps a local, masked record of your Claude Code and Codex sessions, s
 
 It reads the transcripts both tools already write, keeps what matters in a search index on your machine, and hands the next tool a short note: what was asked, which files changed, how the last test went, what's uncommitted. It also gets a second tool to review your branch and carries the findings back to the session that will fix them, and it keeps `CLAUDE.md` and `AGENTS.md` in step from one rules file.
 
-**Status:** this is the source for 0.1.0, a release candidate. Nothing is on npm yet. Build the package from a checkout and install that file, as [Quick start](#quick-start) shows.
+**Status:** 0.1.0, the first release, is on npm: `npm install -g relaybook`. [Limits](#limits) lists what it doesn't cover yet.
 
 ## Why it exists
 
@@ -96,7 +96,16 @@ No model runs inside Relaybook, and it makes no network requests of its own. [do
 
 You need Node 24.15.0 or later and npm. Git is optional, but the handoff's file and commit lines and the review loop use it. There are no native modules.
 
+```bash
+npm install -g relaybook
+relaybook --version
+```
+
+Install it globally rather than running it with `npx`. `connect` writes the paths of the installed files into your project's tool settings, and the folder `npx` installs into is temporary, so `connect --write` refuses to run from it, or from `pnpm dlx`, `yarn dlx` or `bunx`.
+
 ### From a checkout
+
+To build the same package from the source instead:
 
 ```bash
 git clone https://github.com/sukumarmuthusamy/relaybook.git
@@ -107,9 +116,7 @@ npm install -g dist/release/relaybook-0.1.0.tgz
 relaybook --version
 ```
 
-`scripts/pack-release.ts` builds the same package that will go to npm, from the source, and prints the path of the `.tgz` file. With `--out <folder>` it writes somewhere other than `dist/release/`. The folder must be new, empty, or one the script wrote before, and in that one it replaces only its own `package/` folder and `relaybook-*.tgz` files.
-
-Once the package is published, `npm install -g relaybook` will do the same. Install it globally rather than running it with `npx`. `connect` writes the paths of the installed files into your project's tool settings, and the folder `npx` installs into is temporary, so `connect --write` refuses to run from it, or from `pnpm dlx`, `yarn dlx` or `bunx`.
+`scripts/pack-release.ts` builds the same package that's on npm, from the source, and prints the path of the `.tgz` file. With `--out <folder>` it writes somewhere other than `dist/release/`. The folder must be new, empty, or one the script wrote before, and in that one it replaces only its own `package/` folder and `relaybook-*.tgz` files.
 
 ### Connect Claude Code
 
@@ -313,7 +320,7 @@ The full benchmark takes several minutes and about 2.5 GB of temp space.
 <details>
 <summary><b>Can I install it from npm?</b></summary>
 
-Not yet. 0.1.0 hasn't been published. Build the package from a checkout as [Quick start](#quick-start) shows; it's the same file npm will serve.
+Yes: `npm install -g relaybook`, globally rather than with `npx` ([Quick start](#quick-start) says why). 0.1.0 was published by hand, without npm provenance. Its [GitHub release](https://github.com/sukumarmuthusamy/relaybook/releases/tag/v0.1.0) carries the same tarball and its SHA-256, so you can compare the two.
 
 </details>
 

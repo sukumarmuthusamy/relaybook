@@ -2,7 +2,7 @@
 
 Relaybook has one command, `relaybook`, with twelve subcommands. Every subcommand takes `--json` for output a script can read, and `--help`.
 
-Install it with `npm install -g relaybook`. There's no published package yet; [From a checkout](../README.md#from-a-checkout) in the README builds one and installs it. The examples below run `relaybook` from the project you're working in. From a build run in place, `relaybook` stands for `node <checkout>/packages/cli/dist/bin.js`; [Run a build in place](../README.md#run-a-build-in-place) shows the bash and PowerShell forms. Most of the examples' output comes from the test fixtures in `packages/adapters/fixtures/`, a few short synthetic sessions per tool plus one marked off the record. The `handoff`, `file` and `connect` examples come from a scratch Git repository where a Claude Code and a Codex session worked on a small calculator. Their folder names are shortened.
+Install it with `npm install -g relaybook`, or build the package from the source as [From a checkout](../README.md#from-a-checkout) in the README shows. The examples below run `relaybook` from the project you're working in. From a build run in place, `relaybook` stands for `node <checkout>/packages/cli/dist/bin.js`; [Run a build in place](../README.md#run-a-build-in-place) shows the bash and PowerShell forms. Most of the examples' output comes from the test fixtures in `packages/adapters/fixtures/`, a few short synthetic sessions per tool plus one marked off the record. The `handoff`, `file` and `connect` examples come from a scratch Git repository where a Claude Code and a Codex session worked on a small calculator. Their folder names are shortened.
 
 ## Where data lives
 

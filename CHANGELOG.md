@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-04)
 
-The first version, as one npm package, `relaybook`. Nothing is published yet: build the package from a checkout and install it, as the [README](README.md#from-a-checkout) describes.
+The first version, published to npm as one package, `relaybook`: `npm install -g relaybook`. It was published by hand, without npm provenance; its GitHub release lists the tarball's SHA-256.
 
 **Install**
 

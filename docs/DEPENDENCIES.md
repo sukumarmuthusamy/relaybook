@@ -47,4 +47,4 @@ A coding tool starts the hook as a new Node process each time a session begins, 
 
 ## Checking the list
 
-`npm ls --omit=dev --all` prints the runtime tree. Apart from this repository's own workspaces, it shows only `@modelcontextprotocol/server`, `@modelcontextprotocol/core` and `zod`. On 2026-12-02 `npm audit --omit=dev` reported no known vulnerabilities, and neither did `npm audit` over the development tools too.
+`npm ls --omit=dev --all` prints the runtime tree. Apart from this repository's own workspaces, it shows only `@modelcontextprotocol/server`, `@modelcontextprotocol/core` and `zod`. On 2026-12-04 `npm audit --omit=dev` reported no known vulnerabilities, and neither did `npm audit` over the development tools too.
